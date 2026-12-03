@@ -23,7 +23,7 @@ emulator, joins it to a control plane and runs a Program on it
    `--no-ca` leaves the CA out when the API has a publicly trusted
    certificate (a tunnel, an ingress); otherwise the link carries the CA.
 3. Open the app, tap **Scan QR code** and point the camera at the code, or open
-   the `uncontained://join?...` link on the phone. Tap **Start**.
+   the `uncontained://join?...` link on the phone. Tap **Save and start**.
 4. Allow notifications, and allow the app to ignore battery optimisation
    when asked.
 
