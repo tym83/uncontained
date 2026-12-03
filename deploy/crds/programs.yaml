@@ -105,6 +105,9 @@ spec:
                       bucket: {type: string}
                       secretName: {type: string}
               image: {type: string}
+              platforms:
+                type: array
+                items: {type: string, pattern: '^[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?$'}
               restartPolicy: {type: string, enum: [Always, OnFailure, Never], default: Never}
           status:
             type: object

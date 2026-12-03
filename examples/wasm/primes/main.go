@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -51,7 +53,9 @@ func main() {
 		}
 		fmt.Printf("resumed at n=%d with %d primes; path %s\n", s.Next, s.Primes, strings.Join(s.Hops, " -> "))
 	}
-	for {
+	limit, _ := strconv.Atoi(os.Getenv("PRIMES_STEPS"))
+	fmt.Printf("build %s/%s on %s\n", runtime.GOOS, runtime.GOARCH, where)
+	for n := 0; limit == 0 || n < limit; n++ {
 		start := time.Now()
 		for end := s.Next + 20000; s.Next < end; s.Next++ {
 			if prime(s.Next) {

@@ -19,6 +19,7 @@ spec:
     - {name: MACHINE, type: string, jsonPath: .spec.machineName}
     - {name: OS, type: string, jsonPath: .spec.os}
     - {name: PHASE, type: string, jsonPath: .status.phase}
+    - {name: PLATFORM, type: string, jsonPath: .spec.platform, priority: 1}
     - {name: PID, type: integer, jsonPath: .status.pid, priority: 1}
     - {name: EXIT, type: integer, jsonPath: .status.exitCode, priority: 1}
     - {name: RESTARTS, type: integer, jsonPath: .status.restarts, priority: 1}
@@ -78,6 +79,7 @@ spec:
                       bucket: {type: string}
                       secretName: {type: string}
               image: {type: string}
+              platform: {type: string}
               restartPolicy: {type: string, enum: [Always, OnFailure, Never]}
           status:
             type: object
