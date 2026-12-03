@@ -413,6 +413,7 @@ remove() {
   log "remove the module: unregister, then stop its processes"
   kubectl delete -f $S/module-registration.yaml --ignore-not-found
   if [ -f /etc/resolv.conf.unc ]; then mv /etc/resolv.conf.unc /etc/resolv.conf; fi
+  resolvectl revert unc-vx 2>/dev/null || true
   for u in unc-mod-proxy unc-mod-kubelet unc-mod-scheduler unc-mod-kcm unc-mod-mirror unc-mod-apiserver unc-mod-etcd; do
     systemctl stop $u 2>/dev/null || true
   done
