@@ -30,6 +30,12 @@ data:
            lameduck 5s
         }
         ready
+        # <service>.<namespace>.svc, as the API servers call webhooks, for
+        # control-plane hosts outside the pod network (stand.sh svcnet).
+        rewrite stop {
+           name regex ^([^.]+)\.([^.]+)\.svc\.$ {1}.{2}.svc.cluster.local.
+           answer name ^([^.]+)\.([^.]+)\.svc\.cluster\.local\.$ {1}.{2}.svc.
+        }
         kubernetes cluster.local in-addr.arpa ip6.arpa {
            pods insecure
            fallthrough in-addr.arpa ip6.arpa
