@@ -360,6 +360,7 @@ mode: iptables
 clusterCIDR: $POD_CIDR
 EOF
   unit unc-mod-proxy kube-proxy --config /etc/unc/proxy.yaml --hostname-override $NODE
+  [ -f $KUBECONFIG ] || { echo "node $NODE started; no admin kubeconfig here to wait with"; return 0; }
   for _ in $(seq 1 120); do kubectl get node $NODE >/dev/null 2>&1 && break; sleep 2; done
   kubectl wait --for=condition=Ready node/$NODE --timeout=180s
   kubectl get nodes -o wide

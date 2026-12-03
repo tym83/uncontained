@@ -171,13 +171,28 @@ the aggregator then proxies to them.
 ### Tokens
 
 For `POST /api/v1/namespaces/<ns>/serviceaccounts/<name>/token` with
-`boundObjectRef.kind: Pod`, the wrapper reads the pod from the module as the
-requesting user (the kubelet), checks that it exists, runs as that service
-account and has the referenced UID, then removes `boundObjectRef` and lets
-the core issue the token. The token is valid and refreshed by the kubelet
-like any other, but it is not invalidated when the pod is deleted; the
-response carries a warning saying so. The upstreamable fix is a pod getter
-for `GenericConfig` that a module can supply.
+`boundObjectRef.kind: Pod` (the kubelet asks for one for every projected
+service account volume), the wrapper does what the core's TokenRequest
+storage would do if it could see pods (`pkg/delegation/token.go`): it reads
+the service account from the core, the pod and its node from the module,
+checks that the pod exists, runs as that service account and has the
+referenced UID, and signs a pod-bound token with the core's signing key and
+the upstream claims code (`k8s.io/kubernetes/pkg/serviceaccount.Claims`),
+including the one-year extension of the kubelet's default 3607-second
+tokens. The core's token authenticator validates the binding by looking the
+pod up through its loopback client, which the same wrapper sends to the
+module, so a token stops working when its pod is deleted.
+
+A first version issued the token unbound; the kubelet keys its token cache
+by the bound pod's UID and panicked on such a token
+(`pkg/kubelet/token/token_manager.go:139`), so pods could neither mount
+their token nor be deleted. The upstreamable fix is a pod getter for the
+generic control plane's `GenericConfig` that a module can supply.
+
+New namespaces and service accounts are copied into the module
+synchronously, before the core answers the create (`pkg/delegation/writethrough.go`):
+an asynchronous mirror alone lost the race against the first pod (the
+module's ServiceAccount admission refused hydrophone's own pod).
 
 ### The module
 
