@@ -92,7 +92,7 @@ jobs:
         export KUBECONFIG=$HOME/core.kubeconfig
         out/hydrophone --help 2>&1 | head -60 || true
         focus=()
-        if [ "$CONFORMANCE" = smoke ]; then focus=(--focus 'Pods should be submitted and removed|ServiceAccounts should mount an API token into pods|Services should serve a basic endpoint from pods|DNS should provide DNS for services|Kubectl client Kubectl logs should be able to retrieve and filter logs'); else focus=(--conformance); fi
+        if [ "$CONFORMANCE" = smoke ]; then focus=(--focus 'Pods should be submitted and removed|ServiceAccounts should mount an API token into pods|Services should serve a basic endpoint from pods|DNS should provide DNS for services|should be able to retrieve and filter logs'); else focus=(--conformance); fi
         mkdir -p results
         out/hydrophone "${focus[@]}" --conformance-image registry.k8s.io/conformance:$K8S --output-dir results --parallel 4 2>&1 | tee results/hydrophone.log || true
         tail -40 results/e2e.log 2>/dev/null || true
