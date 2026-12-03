@@ -14,6 +14,7 @@ import (
 
 	apidiscoveryv2 "k8s.io/api/apidiscovery/v2"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apiserver/pkg/endpoints/request"
 	"k8s.io/klog/v2"
 )
 
@@ -87,7 +88,21 @@ func (b *backend) fetch(path, accept string) ([]byte, error) {
 // local runs the request through the core's own handler with another path
 // and Accept, and returns the response.
 func local(next http.Handler, r *http.Request, path, accept string) *httptest.ResponseRecorder {
-	req := r.Clone(r.Context())
+	return localGet(next, r, path, accept, nil)
+}
+
+// localGet is local with a GET and, for a resource, its own RequestInfo
+// (the handlers read the verb and the resource from the context).
+func localGet(next http.Handler, r *http.Request, path, accept string, info *request.RequestInfo) *httptest.ResponseRecorder {
+	ctx := r.Context()
+	if info != nil {
+		ctx = request.WithRequestInfo(ctx, info)
+	}
+	req := r.Clone(ctx)
+	req.Method = http.MethodGet
+	req.Body = http.NoBody
+	req.ContentLength = 0
+	req.Header.Del("Content-Type")
 	req.URL.Path = path
 	req.URL.RawQuery = ""
 	req.RequestURI = path

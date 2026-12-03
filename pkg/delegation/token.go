@@ -105,7 +105,11 @@ func (d *delegator) issueBound(r *http.Request, next http.Handler, b *backend, i
 	ns, name, ref := info.Namespace, info.Name, tr.Spec.BoundObjectRef
 
 	// The service account, from the core's own handler.
-	rec := local(next, r, "/api/v1/namespaces/"+url.PathEscape(ns)+"/serviceaccounts/"+url.PathEscape(name), "application/json")
+	saPath := "/api/v1/namespaces/" + url.PathEscape(ns) + "/serviceaccounts/" + url.PathEscape(name)
+	rec := localGet(next, r, saPath, "application/json", &request.RequestInfo{
+		IsResourceRequest: true, Path: saPath, Verb: "get", APIPrefix: "api", APIVersion: "v1",
+		Namespace: ns, Resource: "serviceaccounts", Name: name, Parts: []string{"serviceaccounts", name},
+	})
 	if rec.Code == http.StatusNotFound {
 		return nil, errors.NewNotFound(corev1.Resource("serviceaccounts"), name)
 	}
