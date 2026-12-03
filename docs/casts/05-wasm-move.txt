@@ -1,5 +1,15 @@
 $ kubectl get program primes -o jsonpath='{.spec}' | python3 -m json.tool
 {
+    "preferred": [
+        {
+            "selector": {
+                "matchLabels": {
+                    "uncontained.dev/os": "freebsd"
+                }
+            },
+            "weight": 10
+        }
+    ],
     "replicas": 1,
     "restartPolicy": "Always",
     "state": {
@@ -14,55 +24,48 @@ $ kubectl get program primes -o jsonpath='{.spec}' | python3 -m json.tool
     }
 }
 $ kubectl get runs -o wide
-NAME                PROGRAM   MACHINE       OS        PHASE       PID     EXIT   RESTARTS   CHECKPOINT   AGE
-hello-macbook       hello     macbook       darwin    Succeeded   776     0                              7m56s
-hello-unc-9front    hello     unc-9front    plan9     Succeeded   511     0                              7m56s
-hello-unc-freebsd   hello     unc-freebsd   freebsd   Succeeded   1490    0                              7m56s
-hello-unc-linux     hello     unc-linux     linux     Succeeded   1296    0                              7m56s
-hello-unc-netbsd    hello     unc-netbsd    netbsd    Succeeded   2783    0                              7m56s
-hello-unc-omnios    hello     unc-omnios    illumos   Succeeded   1286    0                              7m56s
-hello-unc-openbsd   hello     unc-openbsd   openbsd   Succeeded   22101   0                              7m56s
-primes-0            primes    unc-openbsd   openbsd   Running                               520          27m
+NAME       PROGRAM   MACHINE       OS        PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
+primes-0   primes    unc-freebsd   freebsd   Running                           997          55m
 $ kubectl uncontained output primes-0 | tail -3
-step 1580 on openbsd/unc-openbsd: 1950639 primes below 31600002, last 31600001
-step 1581 on openbsd/unc-openbsd: 1951794 primes below 31620002, last 31619993
-step 1582 on openbsd/unc-openbsd: 1952948 primes below 31640002, last 31639999
+step 3029 on freebsd/unc-freebsd: 3594477 primes below 60580002, last 60579979
+step 3030 on freebsd/unc-freebsd: 3595578 primes below 60600002, last 60599993
+step 3031 on freebsd/unc-freebsd: 3596720 primes below 60620002, last 60619931
 $ kubectl uncontained move primes-0 --to unc-9front
 run/primes-0 moving to unc-9front
 $ sleep 28; kubectl get run primes-0 -o wide
 NAME       PROGRAM   MACHINE      OS      PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
-primes-0   primes    unc-9front   plan9   Running                           532          27m
+primes-0   primes    unc-9front   plan9   Running                           1009         56m
 $ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
-step 1612 on plan9/unc-9front: 1987664 primes below 32240002, last 32239993
-step 1613 on plan9/unc-9front: 1988830 primes below 32260002, last 32259947
-step 1614 on plan9/unc-9front: 1989986 primes below 32280002, last 32279999
+step 3055 on plan9/unc-9front: 3623569 primes below 61100002, last 61099981
+step 3056 on plan9/unc-9front: 3624702 primes below 61120002, last 61120001
+step 3057 on plan9/unc-9front: 3625801 primes below 61140002, last 61139999
+$ kubectl uncontained move primes-0 --to gh-windows
+run/primes-0 moving to gh-windows
+$ sleep 28; kubectl get run primes-0 -o wide
+NAME       PROGRAM   MACHINE      OS        PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
+primes-0   primes    gh-windows   windows   Running                           1016         56m
+$ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
+step 3073 on windows/gh-windows: 3643545 primes below 61460002, last 61459939
+step 3074 on windows/gh-windows: 3644670 primes below 61480002, last 61479997
+step 3075 on windows/gh-windows: 3645798 primes below 61500002, last 61499993
 $ kubectl uncontained move primes-0 --to macbook
 run/primes-0 moving to macbook
 $ sleep 28; kubectl get run primes-0 -o wide
 NAME       PROGRAM   MACHINE   OS       PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
-primes-0   primes    macbook   darwin   Running                           544          28m
+primes-0   primes    macbook   darwin   Running                           1027         57m
 $ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
-step 1646 on darwin/macbook: 2026989 primes below 32920002, last 32919979
-step 1647 on darwin/macbook: 2028179 primes below 32940002, last 32940001
-step 1648 on darwin/macbook: 2029365 primes below 32960002, last 32959939
-$ kubectl uncontained move primes-0 --to unc-freebsd
-run/primes-0 moving to unc-freebsd
-$ sleep 28; kubectl get run primes-0 -o wide
-NAME       PROGRAM   MACHINE       OS        PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
-primes-0   primes    unc-freebsd   freebsd   Running                           557          29m
-$ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
-step 1686 on freebsd/unc-freebsd: 2073237 primes below 33720002, last 33719981
-step 1687 on freebsd/unc-freebsd: 2074382 primes below 33740002, last 33739999
-step 1688 on freebsd/unc-freebsd: 2075563 primes below 33760002, last 33759997
+step 3105 on darwin/macbook: 3679207 primes below 62100002, last 62099993
+step 3106 on darwin/macbook: 3680328 primes below 62120002, last 62119999
+step 3107 on darwin/macbook: 3681483 primes below 62140002, last 62139991
 $ kubectl uncontained move primes-0 --to unc-omnios
 run/primes-0 moving to unc-omnios
 $ sleep 28; kubectl get run primes-0 -o wide
 NAME       PROGRAM   MACHINE      OS        PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
-primes-0   primes    unc-omnios   illumos   Running                           569          29m
+primes-0   primes    unc-omnios   illumos   Running                           1039         58m
 $ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
-step 1724 on illumos/unc-omnios: 2116848 primes below 34480002, last 34479997
-step 1725 on illumos/unc-omnios: 2118002 primes below 34500002, last 34500001
-step 1726 on illumos/unc-omnios: 2119170 primes below 34520002, last 34519999
+step 3139 on illumos/unc-omnios: 3717065 primes below 62780002, last 62779999
+step 3140 on illumos/unc-omnios: 3718206 primes below 62800002, last 62799991
+step 3141 on illumos/unc-omnios: 3719315 primes below 62820002, last 62819993
 $ kubectl get run primes-0 -o jsonpath='{range .status.history[*]}{.since}  {.os}/{.machine}  ({.reason}){"\n"}{end}'
 2026-12-03T20:59:51Z  linux/unc-linux  (placed)
 2026-12-03T21:00:29Z  illumos/unc-omnios  (moved from unc-linux)
@@ -71,6 +74,14 @@ $ kubectl get run primes-0 -o jsonpath='{range .status.history[*]}{.since}  {.os
 2026-12-03T21:27:51Z  darwin/macbook  (moved from unc-9front)
 2026-12-03T21:28:33Z  freebsd/unc-freebsd  (moved from macbook)
 2026-12-03T21:29:09Z  illumos/unc-omnios  (moved from unc-freebsd)
+2026-12-03T21:31:07Z  darwin/macbook  (moved from unc-omnios)
+2026-12-03T21:32:35Z  freebsd/unc-freebsd  (moved from macbook)
+2026-12-03T21:38:47Z  darwin/macbook  (moved from unc-freebsd)
+2026-12-03T21:39:57Z  freebsd/unc-freebsd  (moved from macbook)
+2026-12-03T20:55:42Z  plan9/unc-9front  (moved from unc-freebsd)
+2026-12-03T21:56:36Z  windows/gh-windows  (moved from unc-9front)
+2026-12-03T21:57:00Z  darwin/macbook  (moved from gh-windows)
+2026-12-03T21:57:35Z  illumos/unc-omnios  (moved from macbook)
 $ kubectl get run primes-0 -o jsonpath='{.status.checkpoint.sequence} {.status.checkpoint.os} {.status.checkpoint.data}' | cut -c1-120
-574 illumos eyJuZXh0IjozNDcyMDAwMiwicHJpbWVzIjoyMTMwNjI2LCJsYXN0IjozNDcxOTk5MSwic3RlcHMiOjE3MzYsImhvcHMiOlsibGludXgvdW5j
+1043 illumos eyJuZXh0Ijo2MzA0MDAwMiwicHJpbWVzIjozNzMxNTIxLCJsYXN0Ijo2MzAzOTk4Mywic3RlcHMiOjMxNTIsImhvcHMiOlsicGxhbjkvdW5
 
