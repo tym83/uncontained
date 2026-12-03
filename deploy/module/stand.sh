@@ -374,7 +374,7 @@ EOF
 # resolves through CoreDNS and the ClusterIP through kube-proxy.
 svcnet() {
   log "svcnet: kube-proxy and cluster DNS for the control plane host"
-  modprobe br_netfilter || true
+  modprobe br_netfilter || true; modprobe nf_conntrack || true
   sysctl -qw net.ipv4.ip_forward=1
   mkdir -p /etc/unc
   cat > /etc/unc/proxy.yaml <<EOF
