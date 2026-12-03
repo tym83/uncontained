@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -40,6 +41,7 @@ import (
 
 	uapiserver "github.com/tym83/uncontained/internal/apiserver"
 	"github.com/tym83/uncontained/internal/controller"
+	"github.com/tym83/uncontained/pkg/chain"
 )
 
 func init() {
@@ -179,6 +181,14 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 	config, err := server.NewConfig(opts)
 	if err != nil {
 		return err
+	}
+	// The aggregator is the outermost server: its chain sees every request.
+	// Registered wrappers go inside it, after authentication and
+	// authorization (see pkg/chain and docs/interfaces.md).
+	if chain.Len() > 0 {
+		config.Aggregator.GenericConfig.BuildHandlerChainFunc = func(h http.Handler, c *genericapiserver.Config) http.Handler {
+			return genericapiserver.DefaultBuildHandlerChain(chain.Wrap(h), c)
+		}
 	}
 	completed, err := config.Complete()
 	if err != nil {
