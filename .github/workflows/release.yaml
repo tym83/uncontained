@@ -76,7 +76,10 @@ jobs:
     needs: [binaries, apk, image]
     runs-on: ubuntu-latest
     steps:
+    # Only our artifacts: docker/build-push-action adds a build record too.
     - uses: actions/download-artifact@v4
-      with: {path: assets, merge-multiple: true}
+      with: {name: dist, path: assets}
+    - uses: actions/download-artifact@v4
+      with: {name: apk, path: assets}
     - env: {GH_TOKEN: "${{ github.token }}"}
       run: gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --generate-notes assets/*
