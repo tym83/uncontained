@@ -42,6 +42,9 @@ import (
 	uapiserver "github.com/tym83/uncontained/internal/apiserver"
 	"github.com/tym83/uncontained/internal/controller"
 	"github.com/tym83/uncontained/pkg/chain"
+	// Resource-level delegation of container resources to a removable
+	// module (docs/resource-delegation.md).
+	_ "github.com/tym83/uncontained/pkg/delegation"
 )
 
 func init() {
@@ -198,6 +201,13 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 	if err != nil {
 		return err
 	}
+	srv.GenericAPIServer.AddPostStartHookOrDie("uncontained-chain-start", func(hc genericapiserver.PostStartHookContext) error {
+		return chain.Started(ctx, chain.Start{
+			Loopback:        rest.CopyConfig(hc.LoopbackClientConfig),
+			ProxyClientCert: opts.ProxyClientCertFile,
+			ProxyClientKey:  opts.ProxyClientKeyFile,
+		})
+	})
 	if o.controllers {
 		srv.GenericAPIServer.AddPostStartHookOrDie("uncontained-controllers", func(hc genericapiserver.PostStartHookContext) error {
 			cfg := rest.CopyConfig(hc.LoopbackClientConfig)
