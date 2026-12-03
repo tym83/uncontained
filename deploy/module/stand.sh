@@ -385,6 +385,11 @@ mode: iptables
 clusterCIDR: $POD_CIDR
 EOF
   unit unc-mod-proxy kube-proxy --config /etc/unc/proxy.yaml --hostname-override $(hostname)
+  # Connections to a ClusterIP leave with the overlay address, so that the
+  # pods' replies come back through the overlay as well.
+  local vx
+  vx=$(ip -4 -o addr show unc-vx 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+  if [ -n "$vx" ]; then ip route replace $SVC_CIDR dev unc-vx src $vx; fi
   if [ ! -f /etc/resolv.conf.unc ]; then
     cp -L /etc/resolv.conf /etc/resolv.conf.unc
     { echo "nameserver $DNS_IP"; echo "search cluster.local"; grep -v '^search' /etc/resolv.conf.unc; } > /etc/resolv.conf.new
