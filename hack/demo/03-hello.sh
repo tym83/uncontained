@@ -7,3 +7,4 @@ p "kubectl get runs -l uncontained.dev/program=hello -o wide"
 for r in $(kubectl get runs -l uncontained.dev/program=hello -o jsonpath='{.items[*].metadata.name}'); do
   PAUSE=0.5 p "kubectl uncontained output $r"
 done
+p "kubectl delete program hello"

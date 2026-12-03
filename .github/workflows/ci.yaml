@@ -67,3 +67,18 @@ jobs:
     - run: cat apiserver-cross.md >> $GITHUB_STEP_SUMMARY
     - uses: actions/upload-artifact@v4
       with: {name: apiserver-cross, path: apiserver-cross.md}
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/build-push-action@v6
+      with: {context: ., platforms: linux/amd64, push: false, load: true, tags: "uncontained-apiserver:ci"}
+    - name: starts and serves the API
+      run: |
+        docker run -d --name cp -p 6443:6443 uncontained-apiserver:ci
+        for i in $(seq 60); do curl -sk https://127.0.0.1:6443/readyz && break; sleep 2; done; echo
+        docker exec cp /usr/local/bin/kubectl-uncontained 2>&1 | head -3 || true
+        docker logs cp 2>&1 | tail -5
+        curl -skf https://127.0.0.1:6443/readyz
