@@ -74,6 +74,18 @@ The choice is written to `Run.spec.platform`, e.g. `freebsd/amd64;native`,
 `linux/amd64;isolation=jail`, `wasip1/wasm;wasm`, and shown by
 `kubectl get runs -o wide`.
 
+
+#### Image driver (agent)
+
+Every agent that can start processes (all but Plan 9 and the browser)
+reports `container:<its os>/<its arch>;isolation=process`. For a Run with
+`image`, it pulls the variant for its own platform with go-containerregistry
+(anonymous; registries on private addresses over plain HTTP), unpacks the
+layers once per digest under `<state-dir>/images/`, and starts the
+entrypoint as a process in that directory, following the rules for
+multi-OS images. Drivers with real isolation (jails, zones, namespaces, a
+VM) register their own `container:` capabilities with `RegisterDriver`.
+
 ### Run (namespaced, created by the controller)
 
 - Owner: its Program (`controller: true`, `blockOwnerDeletion: true`); the
