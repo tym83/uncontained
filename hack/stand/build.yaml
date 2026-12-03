@@ -1,0 +1,38 @@
+# Build pod for the stand: Go and TinyGo builds, and a file server for the
+# VMs (unc-files:8080 serves /work/out). Caches live on a PVC so that the
+# pod is not evicted for ephemeral storage.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: unc-build-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: replicated
+  resources: {requests: {storage: 40Gi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unc-build
+  labels: {app: unc-build}
+spec:
+  terminationGracePeriodSeconds: 1
+  containers:
+  - name: go
+    image: golang:1.26-bookworm
+    command: [sh, -c, 'mkdir -p /data/tmp /work/out && cd /work/out && exec python3 -m http.server 8080']
+    env:
+    - {name: GOCACHE, value: /data/cache/go-build}
+    - {name: GOMODCACHE, value: /data/cache/mod}
+    - {name: GOFLAGS, value: -p=4}
+    - {name: GOTMPDIR, value: /data/tmp}
+    - {name: TMPDIR, value: /data/tmp}
+    - {name: XDG_CACHE_HOME, value: /data/cache}
+    resources:
+      requests: {cpu: "1", memory: 2Gi, ephemeral-storage: 4Gi}
+      limits: {cpu: "8", memory: 12Gi, ephemeral-storage: 8Gi}
+    volumeMounts:
+    - {name: data, mountPath: /data}
+    - {name: data, mountPath: /work, subPath: work}
+    - {name: data, mountPath: /opt, subPath: opt}
+  volumes:
+  - {name: data, persistentVolumeClaim: {claimName: unc-build-data}}

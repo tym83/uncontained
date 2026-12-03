@@ -1,0 +1,71 @@
+# The uncontained control plane in tenant-physis: one pod, the apiserver
+# with its embedded etcd, data on a PVC; reachable in the tenant as
+# unc-cp:6443 and from outside through the unc-tunnel pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: unc-cp-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: replicated
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: unc-cp}
+spec:
+  selector: {app: unc-cp}
+  ports: [{name: https, port: 6443, targetPort: 6443}]
+---
+# GitHub Actions jobs of the stand-agent workflow authenticate with their
+# OIDC token (docs/github-oidc.md), so no join token is stored in GitHub.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: unc-cp-auth}
+data:
+  auth.yaml: |
+    apiVersion: apiserver.config.k8s.io/v1
+    kind: AuthenticationConfiguration
+    jwt:
+    - issuer:
+        url: https://token.actions.githubusercontent.com
+        audiences: [uncontained]
+      claimValidationRules:
+      - expression: "claims.repository == 'tym83/uncontained'"
+        message: only jobs of tym83/uncontained
+      - expression: "claims.job_workflow_ref.startsWith('tym83/uncontained/.github/workflows/stand-agent.yaml@')"
+        message: only the stand-agent workflow
+      claimMappings:
+        username:
+          expression: "'github:' + claims.repository + ':stand-agent'"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unc-cp
+  labels: {app: unc-cp}
+spec:
+  terminationGracePeriodSeconds: 10
+  containers:
+  - name: apiserver
+    image: golang:1.26-bookworm
+    command: [sh, -c]
+    args:
+    - |
+      set -e
+      curl -sfo /usr/local/bin/uncontained-apiserver http://unc-files:8080/uncontained-apiserver
+      chmod +x /usr/local/bin/uncontained-apiserver
+      exec uncontained-apiserver --data-dir /data/pki --embedded-etcd-dir /data/etcd \
+        --tls-san unc-cp,unc-cp.tenant-physis,unc-cp.tenant-physis.svc,unc-cp.tenant-physis.svc.cluster.local,$(UNC_CP_IP) \
+        --machine-grace 20s --service-account-max-token-expiration=8760h \
+        --authentication-config /etc/unc/auth.yaml
+    env:
+    - name: UNC_CP_IP
+      value: CLUSTER_IP
+    ports: [{containerPort: 6443}]
+    resources:
+      requests: {cpu: 500m, memory: 1Gi}
+      limits: {cpu: "4", memory: 4Gi}
+    volumeMounts: [{name: data, mountPath: /data}, {name: auth, mountPath: /etc/unc}]
+  volumes:
+  - {name: data, persistentVolumeClaim: {claimName: unc-cp-data}}
+  - {name: auth, configMap: {name: unc-cp-auth}}
