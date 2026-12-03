@@ -17,7 +17,7 @@ func testDelegator(t *testing.T, backendHandler http.HandlerFunc) (*delegator, *
 	srv := httptest.NewTLSServer(backendHandler)
 	t.Cleanup(srv.Close)
 	u, _ := url.Parse(srv.URL)
-	b := &backend{name: "containers", base: u, rt: srv.Client().Transport}
+	b := &backend{name: "containers", base: u, rt: srv.Client().Transport, spec: spec{Version: "v1"}}
 	b.available.Store(true)
 	d := &delegator{}
 	d.current.Store(&table{routes: map[string]*backend{"pods": b, "nodes": b}, backends: []*backend{b}})
@@ -110,5 +110,55 @@ func TestLegacyDiscoveryMerge(t *testing.T) {
 		if names[i] != want[i] {
 			t.Fatalf("got %v, want %v", names, want)
 		}
+	}
+}
+
+func TestGroupResourceDelegation(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/certificates.k8s.io/v1" {
+			_ = json.NewEncoder(w).Encode(metav1.APIResourceList{GroupVersion: "certificates.k8s.io/v1", APIResources: []metav1.APIResource{
+				{Name: "podcertificaterequests", Namespaced: true, Kind: "PodCertificateRequest"},
+				{Name: "certificatesigningrequests", Kind: "CertificateSigningRequest"},
+			}})
+			return
+		}
+		_, _ = w.Write([]byte("module " + r.URL.Path))
+	}))
+	t.Cleanup(srv.Close)
+	u, _ := url.Parse(srv.URL)
+	b := &backend{name: "pcr", base: u, rt: srv.Client().Transport, spec: spec{Group: "certificates.k8s.io", Version: "v1"}}
+	b.available.Store(true)
+	d := &delegator{}
+	d.current.Store(&table{routes: map[string]*backend{"certificates.k8s.io/v1/podcertificaterequests": b}, backends: []*backend{b}})
+	local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/certificates.k8s.io/v1" {
+			_ = json.NewEncoder(w).Encode(metav1.APIResourceList{GroupVersion: "certificates.k8s.io/v1", APIResources: []metav1.APIResource{
+				{Name: "certificatesigningrequests", Kind: "CertificateSigningRequest", ShortNames: []string{"csr"}},
+			}})
+			return
+		}
+		_, _ = w.Write([]byte("local"))
+	})
+	h := d.wrap(local)
+	rec := serve(h, "/apis/certificates.k8s.io/v1/namespaces/a/podcertificaterequests", &request.RequestInfo{
+		IsResourceRequest: true, APIPrefix: "apis", APIGroup: "certificates.k8s.io", APIVersion: "v1", Resource: "podcertificaterequests", Verb: "list",
+	})
+	if rec.Body.String() != "module /apis/certificates.k8s.io/v1/namespaces/a/podcertificaterequests" {
+		t.Fatalf("not proxied: %q", rec.Body.String())
+	}
+	rec = serve(h, "/apis/certificates.k8s.io/v1/certificatesigningrequests", &request.RequestInfo{
+		IsResourceRequest: true, APIPrefix: "apis", APIGroup: "certificates.k8s.io", APIVersion: "v1", Resource: "certificatesigningrequests", Verb: "list",
+	})
+	if rec.Body.String() != "local" {
+		t.Fatalf("CSRs must stay local, got %q", rec.Body.String())
+	}
+	rec = serve(h, "/apis/certificates.k8s.io/v1", &request.RequestInfo{Path: "/apis/certificates.k8s.io/v1", Verb: "get"})
+	var got metav1.APIResourceList
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err, rec.Body.String())
+	}
+	if len(got.APIResources) != 2 || got.APIResources[0].Name != "certificatesigningrequests" || len(got.APIResources[0].ShortNames) == 0 ||
+		got.APIResources[1].Name != "podcertificaterequests" {
+		t.Fatalf("discovery not merged: %+v", got.APIResources)
 	}
 }

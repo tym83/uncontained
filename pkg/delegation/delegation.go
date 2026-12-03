@@ -1,6 +1,6 @@
 // Package delegation lets the core apiserver hand individual resources of
-// the legacy core group (/api/v1/pods, /api/v1/nodes, ...) to a remote API
-// server, a removable "container module", while it keeps serving the rest
+// a group-version it serves, above all the legacy core group
+// (/api/v1/pods, /api/v1/nodes, ...), to a remote API server, a removable "container module", while it keeps serving the rest
 // of core/v1 (namespaces, secrets, configmaps, ...) itself.
 //
 // kube-aggregator routes whole group-versions only; the legacy group is the
@@ -37,33 +37,62 @@ func init() {
 	chain.OnStart(d.start)
 }
 
-// table is an immutable snapshot of the routing: resource name -> backend.
+// table is an immutable snapshot of the routing: route key -> backend.
 type table struct {
 	routes   map[string]*backend
 	backends []*backend
 }
 
+// routeKey is the resource name for the legacy group ("pods") and
+// group/version/resource otherwise.
+func routeKey(group, version, resource string) string {
+	if group == "" {
+		return resource
+	}
+	return group + "/" + version + "/" + resource
+}
+
+// backendFor returns the available backend of a resource of core/v1.
 func (t *table) backendFor(resource string) *backend {
+	return t.backendForGVR("", "v1", resource)
+}
+
+func (t *table) backendForGVR(group, version, resource string) *backend {
 	if t == nil {
 		return nil
 	}
-	b := t.routes[resource]
+	b := t.routes[routeKey(group, version, resource)]
 	if b == nil || !b.available.Load() {
 		return nil
 	}
 	return b
 }
 
-// resourcesOf lists the resources routed to b, sorted.
+// resourcesOf lists the resource names routed to b, sorted.
 func (t *table) resourcesOf(b *backend) []string {
 	var out []string
+	prefix := ""
+	if b.spec.Group != "" {
+		prefix = b.spec.Group + "/" + b.spec.Version + "/"
+	}
 	for r, bb := range t.routes {
 		if bb == b {
-			out = append(out, r)
+			out = append(out, strings.TrimPrefix(r, prefix))
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// gvDelegated reports whether some backend serves resources of the
+// group-version whose discovery path is p (/api/v1, /apis/g/v).
+func (t *table) gvDelegated(p string) (group, version string, ok bool) {
+	for _, b := range t.backends {
+		if b.spec.gvPath() == p {
+			return b.spec.Group, b.spec.Version, true
+		}
+	}
+	return "", "", false
 }
 
 type delegator struct {
@@ -74,6 +103,10 @@ type delegator struct {
 
 func isCoreV1(info *request.RequestInfo) bool {
 	return info.APIPrefix == "api" && info.APIGroup == "" && info.APIVersion == "v1"
+}
+
+func delegable(info *request.RequestInfo) bool {
+	return isCoreV1(info) || info.APIPrefix == "apis" && info.APIGroup != ""
 }
 
 func (d *delegator) wrap(next http.Handler) http.Handler {
@@ -89,12 +122,16 @@ func (d *delegator) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if info.IsResourceRequest {
-			if !isCoreV1(info) {
+			if !delegable(info) {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if b := t.backendFor(info.Resource); b != nil {
+			if b := t.backendForGVR(info.APIGroup, info.APIVersion, info.Resource); b != nil {
 				b.proxy(w, r)
+				return
+			}
+			if !isCoreV1(info) {
+				next.ServeHTTP(w, r)
 				return
 			}
 			// Namespaces and service accounts are the core's, but the
@@ -120,23 +157,26 @@ func (d *delegator) wrap(next http.Handler) http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet {
-			switch strings.TrimSuffix(r.URL.Path, "/") {
-			case "/api":
+			p := strings.TrimSuffix(r.URL.Path, "/")
+			switch {
+			case p == "/api" || p == "/apis":
 				if wantsAggregated(r) {
-					d.aggregatedDiscovery(w, r, next, t)
+					d.aggregatedDiscovery(w, r, next, t, p)
 					return
 				}
-			case "/api/v1":
-				d.legacyDiscovery(w, r, next, t)
-				return
-			case "/openapi/v3":
+			case p == "/openapi/v3":
 				if acceptsJSON(r) {
 					d.openAPIIndex(w, r, next, t)
 					return
 				}
-			case "/openapi/v3/api/v1":
-				if acceptsJSON(r) {
-					d.openAPIV1(w, r, next, t)
+			case strings.HasPrefix(p, "/openapi/v3/"):
+				if _, _, ok := t.gvDelegated(strings.TrimPrefix(p, "/openapi/v3")); ok && acceptsJSON(r) {
+					d.openAPIGV(w, r, next, t, strings.TrimPrefix(p, "/openapi/v3/"))
+					return
+				}
+			default:
+				if g, v, ok := t.gvDelegated(p); ok {
+					d.gvDiscovery(w, r, next, t, p, g, v)
 					return
 				}
 			}

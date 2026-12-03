@@ -140,18 +140,19 @@ func (d *delegator) rebuild(store cache.Store, s chain.Start) {
 				nb.available.Store(b.available.Load())
 			} else {
 				// Do not wait for the next tick to start serving.
-				go func(b *backend) { b.available.Store(probe(b.rt, b.base.String()+"/api/v1") == nil) }(nb)
+				go func(b *backend) { b.available.Store(probe(b.rt, b.base.String()+b.spec.gvPath()) == nil) }(nb)
 			}
 			b = nb
 		}
 		b.spec = sp
 		t.backends = append(t.backends, b)
 		for _, r := range sp.Resources {
-			if other, taken := t.routes[r]; taken {
-				klog.InfoS("delegation: resource claimed twice, first wins", "resource", r, "kept", other.name, "ignored", b.name)
+			k := routeKey(sp.Group, sp.Version, r)
+			if other, taken := t.routes[k]; taken {
+				klog.InfoS("delegation: resource claimed twice, first wins", "resource", k, "kept", other.name, "ignored", b.name)
 				continue
 			}
-			t.routes[r] = b
+			t.routes[k] = b
 		}
 	}
 	d.current.Store(t)
@@ -181,7 +182,7 @@ func (d *delegator) probeDelegations(ctx context.Context, dc dynamic.Interface) 
 		return
 	}
 	for _, b := range t.backends {
-		err := probe(b.rt, b.base.String()+"/api/v1")
+		err := probe(b.rt, b.base.String()+b.spec.gvPath())
 		was := b.available.Swap(err == nil)
 		if was != (err == nil) {
 			klog.InfoS("delegation: backend availability changed", "name", b.name, "available", err == nil, "err", err)

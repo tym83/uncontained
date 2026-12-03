@@ -285,6 +285,26 @@ for i, g in enumerate(mod["groups"]):
             "spec": {"group": g["name"], "version": v["version"], "service": svc, "caBundle": ca,
                      "groupPriorityMinimum": 17000 - 10 * i, "versionPriority": 30 if pref else 15},
         })
+# Groups both serve: the module's resources that the core lacks (e.g.
+# certificates.k8s.io/v1 podcertificaterequests) are delegated one by one.
+def resources(kc, gv):
+    out = json.loads(subprocess.check_output(["kubectl", "--kubeconfig", kc, "get", "--raw", "/apis/" + gv]))
+    return {r["name"] for r in out["resources"] if "/" not in r["name"]}
+for g in mod["groups"]:
+    if g["name"] not in core:
+        continue
+    for v in g["versions"]:
+        gv = v["groupVersion"]
+        try:
+            extra = sorted(resources(S + "/pki/mod-admin.kubeconfig", gv) - resources(S + "/admin.kubeconfig", gv))
+        except subprocess.CalledProcessError:
+            continue
+        if extra:
+            docs.append({
+                "apiVersion": "uncontained.dev/v1alpha1", "kind": "ResourceDelegation",
+                "metadata": {"name": "containers-" + gv.replace("/", "-").replace(".", "-"), "labels": {"uncontained.dev/module": "containers"}},
+                "spec": {"group": g["name"], "version": v["version"], "service": svc, "caBundle": ca, "resources": extra},
+            })
 print("\n---\n".join(json.dumps(d) for d in docs))
 PY
 }

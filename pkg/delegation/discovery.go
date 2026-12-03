@@ -137,10 +137,11 @@ func writeMerged(w http.ResponseWriter, r *http.Request, contentType string, bod
 	_, _ = w.Write(body)
 }
 
-// aggregatedDiscovery serves /api (apidiscovery.k8s.io/v2): the core's
-// document with the delegated resources of v1 added.
-func (d *delegator) aggregatedDiscovery(w http.ResponseWriter, r *http.Request, next http.Handler, t *table) {
-	rec := local(next, r, "/api", aggregatedJSON)
+// aggregatedDiscovery serves /api or /apis (apidiscovery.k8s.io/v2): the
+// core's document with the delegated resources of each backend's
+// group-version added.
+func (d *delegator) aggregatedDiscovery(w http.ResponseWriter, r *http.Request, next http.Handler, t *table, path string) {
+	rec := local(next, r, path, aggregatedJSON)
 	var doc apidiscoveryv2.APIGroupDiscoveryList
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &doc) != nil || len(doc.Items) == 0 {
 		next.ServeHTTP(w, r)
@@ -148,10 +149,10 @@ func (d *delegator) aggregatedDiscovery(w http.ResponseWriter, r *http.Request, 
 	}
 	changed := false
 	for _, b := range t.backends {
-		if !b.available.Load() {
+		if !b.available.Load() || (b.spec.Group == "") != (path == "/api") {
 			continue
 		}
-		body, err := b.fetch("/api", aggregatedJSON)
+		body, err := b.fetch(path, aggregatedJSON)
 		var remote apidiscoveryv2.APIGroupDiscoveryList
 		if err == nil {
 			err = json.Unmarshal(body, &remote)
@@ -162,20 +163,20 @@ func (d *delegator) aggregatedDiscovery(w http.ResponseWriter, r *http.Request, 
 		}
 		mine := setOf(t.resourcesOf(b))
 		for _, rg := range remote.Items {
-			if rg.Name != "" {
+			if rg.Name != b.spec.Group {
 				continue
 			}
 			for _, rv := range rg.Versions {
-				if rv.Version != "v1" {
+				if rv.Version != b.spec.Version {
 					continue
 				}
 				for gi := range doc.Items {
-					if doc.Items[gi].Name != "" {
+					if doc.Items[gi].Name != b.spec.Group {
 						continue
 					}
 					for vi := range doc.Items[gi].Versions {
 						lv := &doc.Items[gi].Versions[vi]
-						if lv.Version != "v1" {
+						if lv.Version != b.spec.Version {
 							continue
 						}
 						have := map[string]bool{}
@@ -206,9 +207,10 @@ func (d *delegator) aggregatedDiscovery(w http.ResponseWriter, r *http.Request, 
 	writeMerged(w, r, aggregatedJSON, out)
 }
 
-// legacyDiscovery serves /api/v1 (an APIResourceList) merged the same way.
-func (d *delegator) legacyDiscovery(w http.ResponseWriter, r *http.Request, next http.Handler, t *table) {
-	rec := local(next, r, "/api/v1", "application/json")
+// gvDiscovery serves /api/v1 or /apis/<group>/<version> (an
+// APIResourceList) merged the same way, subresources included.
+func (d *delegator) gvDiscovery(w http.ResponseWriter, r *http.Request, next http.Handler, t *table, path, group, version string) {
+	rec := local(next, r, path, "application/json")
 	var doc metav1.APIResourceList
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &doc) != nil {
 		next.ServeHTTP(w, r)
@@ -219,10 +221,10 @@ func (d *delegator) legacyDiscovery(w http.ResponseWriter, r *http.Request, next
 		have[res.Name] = true
 	}
 	for _, b := range t.backends {
-		if !b.available.Load() {
+		if !b.available.Load() || b.spec.Group != group || b.spec.Version != version {
 			continue
 		}
-		body, err := b.fetch("/api/v1", "application/json")
+		body, err := b.fetch(path, "application/json")
 		var remote metav1.APIResourceList
 		if err == nil {
 			err = json.Unmarshal(body, &remote)
@@ -251,10 +253,11 @@ func (d *delegator) legacyDiscovery(w http.ResponseWriter, r *http.Request, next
 	writeMerged(w, r, "application/json", out)
 }
 
-// mergedOpenAPIV1 returns the core's /openapi/v3/api/v1 with the backends'
-// paths and schemas added (the core's own win).
-func (d *delegator) mergedOpenAPIV1(r *http.Request, next http.Handler, t *table) ([]byte, bool) {
-	rec := local(next, r, "/openapi/v3/api/v1", "application/json")
+// mergedOpenAPI returns the core's /openapi/v3/<rel> (rel is api/v1 or
+// apis/<group>/<version>) with the backends' paths and schemas added (the
+// core's own win).
+func (d *delegator) mergedOpenAPI(r *http.Request, next http.Handler, t *table, rel string) ([]byte, bool) {
+	rec := local(next, r, "/openapi/v3/"+rel, "application/json")
 	if rec.Code != http.StatusOK {
 		return nil, false
 	}
@@ -273,10 +276,10 @@ func (d *delegator) mergedOpenAPIV1(r *http.Request, next http.Handler, t *table
 	_ = json.Unmarshal(comps["schemas"], &schemas)
 	changed := false
 	for _, b := range t.backends {
-		if !b.available.Load() {
+		if !b.available.Load() || strings.TrimPrefix(b.spec.gvPath(), "/") != rel {
 			continue
 		}
-		body, err := b.fetch("/openapi/v3/api/v1", "application/json")
+		body, err := b.fetch("/openapi/v3/"+rel, "application/json")
 		if err != nil {
 			klog.V(2).InfoS("delegation: backend openapi", "backend", b.name, "err", err)
 			continue
@@ -316,8 +319,8 @@ func (d *delegator) mergedOpenAPIV1(r *http.Request, next http.Handler, t *table
 	return out, true
 }
 
-func (d *delegator) openAPIV1(w http.ResponseWriter, r *http.Request, next http.Handler, t *table) {
-	out, ok := d.mergedOpenAPIV1(r, next, t)
+func (d *delegator) openAPIGV(w http.ResponseWriter, r *http.Request, next http.Handler, t *table, rel string) {
+	out, ok := d.mergedOpenAPI(r, next, t, rel)
 	if !ok {
 		next.ServeHTTP(w, r)
 		return
@@ -325,9 +328,9 @@ func (d *delegator) openAPIV1(w http.ResponseWriter, r *http.Request, next http.
 	writeMerged(w, r, "application/json", out)
 }
 
-// openAPIIndex serves /openapi/v3 with the hash of the merged api/v1
-// document, so that clients that cache by hash fetch it again when the
-// module comes or goes.
+// openAPIIndex serves /openapi/v3 with the hashes of the merged documents,
+// so that clients that cache by hash fetch them again when the module
+// comes or goes.
 func (d *delegator) openAPIIndex(w http.ResponseWriter, r *http.Request, next http.Handler, t *table) {
 	rec := local(next, r, "/openapi/v3", "application/json")
 	var idx struct {
@@ -339,11 +342,22 @@ func (d *delegator) openAPIIndex(w http.ResponseWriter, r *http.Request, next ht
 		next.ServeHTTP(w, r)
 		return
 	}
-	if merged, ok := d.mergedOpenAPIV1(r, next, t); ok {
-		sum := sha512.Sum512(merged)
-		e := idx.Paths["api/v1"]
-		e.ServerRelativeURL = fmt.Sprintf("/openapi/v3/api/v1?hash=%X", sum)
-		idx.Paths["api/v1"] = e
+	done := map[string]bool{}
+	for _, b := range t.backends {
+		rel := strings.TrimPrefix(b.spec.gvPath(), "/")
+		if done[rel] {
+			continue
+		}
+		done[rel] = true
+		e, ok := idx.Paths[rel]
+		if !ok {
+			continue
+		}
+		if merged, ok := d.mergedOpenAPI(r, next, t, rel); ok {
+			sum := sha512.Sum512(merged)
+			e.ServerRelativeURL = fmt.Sprintf("/openapi/v3/%s?hash=%X", rel, sum)
+			idx.Paths[rel] = e
+		}
 	}
 	out, err := json.Marshal(idx)
 	if err != nil {

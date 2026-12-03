@@ -47,8 +47,8 @@ type backend struct {
 }
 
 func newBackend(name string, s spec, clientCert, clientKey string) (*backend, error) {
-	if s.Group != "" || s.Version != "v1" {
-		return nil, fmt.Errorf("only the legacy core group v1 can be delegated, got %q/%q", s.Group, s.Version)
+	if s.Version == "" || (s.Group == "" && s.Version != "v1") {
+		return nil, fmt.Errorf("cannot delegate resources of %q/%q", s.Group, s.Version)
 	}
 	port := s.Service.Port
 	if port == 0 {
@@ -74,9 +74,18 @@ func newBackend(name string, s spec, clientCert, clientKey string) (*backend, er
 	}, nil
 }
 
+// gvPath is the discovery path of the backend's group-version: /api/v1 or
+// /apis/<group>/<version>.
+func (s spec) gvPath() string {
+	if s.Group == "" {
+		return "/api/" + s.Version
+	}
+	return "/apis/" + s.Group + "/" + s.Version
+}
+
 // same reports whether b already serves s (so a resync keeps its state).
 func (b *backend) same(s spec) bool {
-	return b.spec.Service == s.Service && string(b.spec.CABundle) == string(s.CABundle) &&
+	return b.spec.Group == s.Group && b.spec.Version == s.Version && b.spec.Service == s.Service && string(b.spec.CABundle) == string(s.CABundle) &&
 		b.spec.InsecureSkipTLSVerify == s.InsecureSkipTLSVerify
 }
 
