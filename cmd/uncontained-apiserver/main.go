@@ -206,6 +206,10 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 			Loopback:        rest.CopyConfig(hc.LoopbackClientConfig),
 			ProxyClientCert: opts.ProxyClientCertFile,
 			ProxyClientKey:  opts.ProxyClientKeyFile,
+
+			ServiceAccountIssuer:         firstIssuer(opts),
+			ServiceAccountSigningKeyFile: opts.ServiceAccountSigningKeyFile,
+			APIAudiences:                 apiAudiences(opts),
 		})
 	})
 	if o.controllers {
@@ -244,4 +248,23 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 		return err
 	}
 	return prepared.Run(ctx)
+}
+
+func firstIssuer(opts serverOptions) string {
+	if a := opts.Authentication; a != nil && a.ServiceAccounts != nil && len(a.ServiceAccounts.Issuers) > 0 {
+		return a.ServiceAccounts.Issuers[0]
+	}
+	return ""
+}
+
+func apiAudiences(opts serverOptions) []string {
+	if a := opts.Authentication; a != nil {
+		if len(a.APIAudiences) > 0 {
+			return a.APIAudiences
+		}
+		if a.ServiceAccounts != nil {
+			return a.ServiceAccounts.Issuers
+		}
+	}
+	return nil
 }

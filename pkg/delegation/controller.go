@@ -43,6 +43,11 @@ const probeInterval = 10 * time.Second
 // document as that controller does.
 func (d *delegator) start(ctx context.Context, s chain.Start) error {
 	d.ctx = ctx
+	if iss, err := newTokenIssuer(s.ServiceAccountIssuer, s.ServiceAccountSigningKeyFile, s.APIAudiences); err == nil {
+		d.issuer.Store(iss)
+	} else {
+		klog.InfoS("delegation: pod-bound tokens disabled", "reason", err)
+	}
 	dc, err := dynamic.NewForConfig(s.Loopback)
 	if err != nil {
 		return err

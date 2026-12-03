@@ -65,6 +65,7 @@ func (t *table) resourcesOf(b *backend) []string {
 
 type delegator struct {
 	current atomic.Pointer[table]
+	issuer  atomic.Pointer[tokenIssuer]
 	ctx     context.Context
 }
 

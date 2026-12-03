@@ -52,6 +52,7 @@ spec:
     metadata: {labels: {k8s-app: kube-dns}}
     spec:
       serviceAccountName: coredns
+      dnsPolicy: Default
       priorityClassName: system-cluster-critical
       containers:
       - name: coredns

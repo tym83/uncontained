@@ -54,9 +54,18 @@ func Len() int {
 // front-proxy client certificate the aggregator presents to remote
 // servers (--proxy-client-cert-file, --proxy-client-key-file; empty when
 // not set).
+//
+// ServiceAccountIssuer, ServiceAccountSigningKeyFile and APIAudiences are
+// the apiserver's --service-account-issuer (the first),
+// --service-account-signing-key-file and --api-audiences (defaulting to
+// the issuers), for hooks that issue service account tokens.
 type Start struct {
 	Loopback                        *rest.Config
 	ProxyClientCert, ProxyClientKey string
+
+	ServiceAccountIssuer         string
+	ServiceAccountSigningKeyFile string
+	APIAudiences                 []string
 }
 
 // StartHook runs after the apiserver starts serving; it must not block.

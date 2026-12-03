@@ -15,6 +15,12 @@
 #
 # Usage (as root):  BIN=<dir with our binaries> deploy/module/stand.sh <step>...
 # Steps: fetch pki core module regfile install node addons remove status
+#
+# Several hosts: run everything but `node` on the control-plane host, then
+# `nodecert <name>...` there; copy $S/bundle-<name>.tgz to each node,
+# unpack it into $S and run `fetch overlay node` with CORE_IP=<cp address>,
+# NODE_CIDR=<its pod subnet> and PEERS="<ip>=<pod subnet or -> ..." (every
+# other host, the control plane included, so that it reaches the pods).
 set -euo pipefail
 cd "$(dirname "$0")"
 HERE=$PWD
@@ -25,7 +31,9 @@ IP=${IP:-$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')}
 NODE=$(hostname | tr 'A-Z' 'a-z')
 SVC_CIDR=10.112.0.0/16
 POD_CIDR=10.120.0.0/16
-NODE_CIDR=10.120.0.0/24
+NODE_CIDR=${NODE_CIDR:-10.120.0.0/24}
+CORE_IP=${CORE_IP:-$IP}
+PEERS=${PEERS:-}
 DNS_IP=10.112.0.10
 MOD_IP=127.0.0.2
 MOD_HOST=unc-mod-api.kube-system.svc
@@ -131,18 +139,49 @@ pki() {
   cert $S/core $S/pki/mirror-core unc-module-mirror "" clientAuth
   cert $S/core $S/pki/kcm system:kube-controller-manager "" clientAuth
   cert $S/core $S/pki/scheduler system:kube-scheduler "" clientAuth
-  cert $S/core $S/pki/kubelet system:node:$NODE system:nodes clientAuth
   cert $S/core $S/pki/proxy system:kube-proxy "" clientAuth
-  local core=https://$IP:6443 mod=https://$MOD_IP:6443
+  local core=https://$CORE_IP:6443 mod=https://$MOD_IP:6443
   kc $S/pki/kcm.kubeconfig $core $S/core/ca.crt $S/pki/kcm.crt $S/pki/kcm.key
   kc $S/pki/scheduler.kubeconfig $core $S/core/ca.crt $S/pki/scheduler.crt $S/pki/scheduler.key
-  kc $S/pki/kubelet.kubeconfig $core $S/core/ca.crt $S/pki/kubelet.crt $S/pki/kubelet.key
   kc $S/pki/proxy.kubeconfig $core $S/core/ca.crt $S/pki/proxy.crt $S/pki/proxy.key
   kc $S/pki/mirror-core.kubeconfig $core $S/core/ca.crt $S/pki/mirror-core.crt $S/pki/mirror-core.key
   kc $S/pki/mod-admin.kubeconfig $mod $S/modca/ca.crt $S/pki/mod-admin.crt $S/pki/mod-admin.key
   # The module's webhooks: TokenReview and SubjectAccessReview in the core.
   kc $S/pki/authn-webhook.kubeconfig $core/apis/authentication.k8s.io/v1/tokenreviews $S/core/ca.crt $S/pki/mod-webhook.crt $S/pki/mod-webhook.key
   kc $S/pki/authz-webhook.kubeconfig $core/apis/authorization.k8s.io/v1/subjectaccessreviews $S/core/ca.crt $S/pki/mod-webhook.crt $S/pki/mod-webhook.key
+}
+
+# nodecert makes a node's kubelet certificate and a bundle with all a node
+# needs from the control plane.
+nodecert() {
+  local n
+  for n in "${@:-$NODE}"; do
+    cert $S/core $S/pki/kubelet-$n system:node:$n system:nodes clientAuth
+    kc $S/pki/kubelet-$n.kubeconfig https://$CORE_IP:6443 $S/core/ca.crt $S/pki/kubelet-$n.crt $S/pki/kubelet-$n.key
+    tar -C $S -czf $S/bundle-$n.tgz core/ca.crt pki/kubelet-$n.crt pki/kubelet-$n.key pki/kubelet-$n.kubeconfig \
+      pki/proxy.crt pki/proxy.key pki/proxy.kubeconfig
+    echo "bundle for $n: $S/bundle-$n.tgz"
+  done
+}
+
+# overlay connects the pod subnets of several hosts with VXLAN, for clouds
+# that drop packets from addresses other than the VM's own.
+overlay() {
+  [ -n "$PEERS" ] || return 0
+  log "overlay: VXLAN to $PEERS"
+  local dev mtu p ip cidr
+  dev=$(ip -4 route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
+  mtu=$(cat /sys/class/net/$dev/mtu)
+  ip link del unc-vx 2>/dev/null || true
+  ip link add unc-vx type vxlan id 4120 dev $dev dstport 4789 local $IP
+  ip link set unc-vx mtu $((mtu - 50)) up
+  ip addr add 10.121.255.$(echo $IP | cut -d. -f4)/24 dev unc-vx 2>/dev/null || true
+  for p in $PEERS; do
+    ip=${p%%=*}; cidr=${p#*=}
+    bridge fdb append 00:00:00:00:00:00 dev unc-vx dst $ip
+    [ "$cidr" = - ] || ip route replace $cidr via 10.121.255.$(echo $ip | cut -d. -f4) dev unc-vx
+  done
+  echo $((mtu - 50)) > $S/overlay-mtu
 }
 
 # --- the core ---------------------------------------------------------------
@@ -269,6 +308,10 @@ node() {
   # Docker's FORWARD DROP policy would drop pod traffic on the bridge.
   systemctl stop docker.socket docker 2>/dev/null || true
   iptables -P FORWARD ACCEPT
+  # Pods keep their addresses between nodes; only traffic leaving the pod
+  # network is masqueraded.
+  iptables -t nat -C POSTROUTING -s $POD_CIDR ! -d $POD_CIDR -j MASQUERADE 2>/dev/null ||
+    iptables -t nat -A POSTROUTING -s $POD_CIDR ! -d $POD_CIDR -j MASQUERADE
   mkdir -p /etc/unc /etc/cni/net.d /var/lib/kubelet
   cat > /etc/unc/containerd.toml <<EOF
 version = 3
@@ -285,7 +328,7 @@ EOF
   rm -f /etc/cni/net.d/*
   cat > /etc/cni/net.d/10-unc.conflist <<EOF
 {"cniVersion": "1.0.0", "name": "unc", "plugins": [
-  {"type": "bridge", "bridge": "cni0", "isGateway": true, "ipMasq": true, "hairpinMode": true,
+  {"type": "bridge", "bridge": "cni0", "isGateway": true, "ipMasq": false, "hairpinMode": true, "mtu": $(cat $S/overlay-mtu 2>/dev/null || echo 1500),
    "ipam": {"type": "host-local", "ranges": [[{"subnet": "$NODE_CIDR"}]], "routes": [{"dst": "0.0.0.0/0"}]}},
   {"type": "portmap", "capabilities": {"portMappings": true}}]}
 EOF
@@ -307,7 +350,8 @@ clusterDomain: cluster.local
 failSwapOn: false
 resolvConf: $resolv
 EOF
-  unit unc-mod-kubelet kubelet --config /etc/unc/kubelet.yaml --kubeconfig $S/pki/kubelet.kubeconfig --node-ip $IP
+  [ -f $S/pki/kubelet-$NODE.kubeconfig ] || nodecert $NODE
+  unit unc-mod-kubelet kubelet --config /etc/unc/kubelet.yaml --kubeconfig $S/pki/kubelet-$NODE.kubeconfig --node-ip $IP
   cat > /etc/unc/proxy.yaml <<EOF
 apiVersion: kubeproxy.config.k8s.io/v1alpha1
 kind: KubeProxyConfiguration
