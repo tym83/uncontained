@@ -1,0 +1,115 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: programs.uncontained.dev
+spec:
+  group: uncontained.dev
+  scope: Namespaced
+  names: {plural: programs, singular: program, kind: Program, listKind: ProgramList, shortNames: [prog]}
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    additionalPrinterColumns:
+    - {name: REPLICAS, type: integer, jsonPath: .spec.replicas}
+    - {name: RUNS, type: integer, jsonPath: .status.runs}
+    - {name: RUNNING, type: integer, jsonPath: .status.running}
+    - {name: FINISHED, type: integer, jsonPath: .status.finished}
+    - {name: AGE, type: date, jsonPath: .metadata.creationTimestamp}
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            x-kubernetes-validations:
+            - rule: "has(self.wasm) || has(self.app) || has(self.image) || (has(self.variants) && size(self.variants) > 0)"
+              message: "set wasm, app, image or at least one variant"
+            properties:
+              selector: &selector
+                type: object
+                properties:
+                  matchLabels: {type: object, additionalProperties: {type: string}}
+                  matchExpressions:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, operator]
+                      properties:
+                        key: {type: string}
+                        operator: {type: string, enum: [In, NotIn, Exists, DoesNotExist]}
+                        values: {type: array, items: {type: string}}
+              replicas: {type: integer, format: int32, minimum: 0}
+              preferred:
+                type: array
+                items:
+                  type: object
+                  required: [weight, selector]
+                  properties:
+                    weight: {type: integer, format: int32}
+                    selector: *selector
+              variants:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    os: {type: string}
+                    arch: {type: string}
+                    command: &strs {type: array, items: {type: string}}
+                    args: *strs
+                    env: &env
+                      type: array
+                      items:
+                        type: object
+                        required: [name]
+                        properties:
+                          name: {type: string}
+                          value: {type: string}
+              wasm: &wasm
+                type: object
+                x-kubernetes-validations:
+                - rule: "has(self.url) != has(self.configMap)"
+                  message: "set exactly one of url and configMap"
+                - rule: "!has(self.url) || has(self.sha256)"
+                  message: "sha256 is required with url"
+                properties:
+                  url: {type: string}
+                  sha256: {type: string, pattern: "^[0-9a-f]{64}$"}
+                  configMap:
+                    type: object
+                    required: [name, key]
+                    properties:
+                      name: {type: string}
+                      key: {type: string}
+                  args: *strs
+                  env: *env
+              app: &app
+                type: object
+                required: [name]
+                properties:
+                  name: {type: string}
+                  minMajor: {type: integer, format: int32}
+                  args: {type: array, items: {type: string}}
+              state: &state
+                type: object
+                required: [adapter]
+                properties:
+                  adapter: {type: string, enum: [wasm-file, chrome-cdp, profile-dir]}
+                  intervalSeconds: {type: integer, format: int32, minimum: 1}
+                  objectStore:
+                    type: object
+                    required: [endpoint, bucket, secretName]
+                    properties:
+                      endpoint: {type: string}
+                      bucket: {type: string}
+                      secretName: {type: string}
+              image: {type: string}
+              restartPolicy: {type: string, enum: [Always, OnFailure, Never], default: Never}
+          status:
+            type: object
+            properties:
+              runs: {type: integer, format: int32}
+              running: {type: integer, format: int32}
+              finished: {type: integer, format: int32}
+              observedGeneration: {type: integer, format: int64}

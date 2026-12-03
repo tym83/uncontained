@@ -1,0 +1,53 @@
+//go:build !js
+
+package agent
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+
+	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
+)
+
+const execSupported = true
+
+type execProcess struct {
+	cmd  *exec.Cmd
+	once sync.Once
+}
+
+func startExec(spec api.RunSpec, out io.Writer) (process, error) {
+	argv := append(append([]string{}, spec.Command...), spec.Args...)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Env = os.Environ()
+	for _, e := range spec.Env {
+		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+	}
+	cmd.Stdout, cmd.Stderr = out, out
+	setProcAttr(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &execProcess{cmd: cmd}, nil
+}
+
+func (p *execProcess) PID() int { return p.cmd.Process.Pid }
+
+func (p *execProcess) Wait() (int, error) {
+	err := p.cmd.Wait()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return -1, err
+	}
+	return 0, nil
+}
+
+func (p *execProcess) Stop() { p.once.Do(func() { killTree(p.cmd) }) }
+
+func (p *execProcess) Checkpoint() ([]byte, error) { return nil, nil }

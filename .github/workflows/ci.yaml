@@ -1,0 +1,66 @@
+name: ci
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - run: go vet ./...
+    - run: go test ./...
+    - name: build
+      run: |
+        mkdir -p out
+        go build -o out/ ./cmd/...
+    - name: integration
+      run: hack/integration.sh out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: integration-logs
+        path: out/*.log
+    - uses: actions/upload-artifact@v4
+      with:
+        name: linux-amd64
+        path: |
+          out/uncontained-apiserver
+          out/uncontained-agent
+          out/kubectl-uncontained
+
+  agent-cross:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux/amd64, linux/arm64, windows/amd64, darwin/arm64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64, android/arm64, plan9/amd64, plan9/386, js/wasm]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - name: build
+      id: b
+      run: |
+        t=${{ matrix.target }}; os=${t%/*}; arch=${t#*/}
+        ext=; [ $os = windows ] && ext=.exe; [ $os = js ] && ext=.wasm
+        out=uncontained-agent-$os-$arch$ext
+        CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o $out ./cmd/uncontained-agent
+        echo "| $t | ok | $(stat -c %s $out) |" >> $GITHUB_STEP_SUMMARY
+        echo "out=$out" >> $GITHUB_OUTPUT
+    - uses: actions/upload-artifact@v4
+      with: {name: "${{ steps.b.outputs.out }}", path: "${{ steps.b.outputs.out }}"}
+
+  apiserver-cross:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - name: cross-compile (failures are expected and recorded)
+      run: hack/apiserver-cross.sh | tee apiserver-cross.md
+    - run: cat apiserver-cross.md >> $GITHUB_STEP_SUMMARY
+    - uses: actions/upload-artifact@v4
+      with: {name: apiserver-cross, path: apiserver-cross.md}
