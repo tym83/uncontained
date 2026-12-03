@@ -67,3 +67,20 @@ jobs:
     - run: cat apiserver-cross.md >> $GITHUB_STEP_SUMMARY
     - uses: actions/upload-artifact@v4
       with: {name: apiserver-cross, path: apiserver-cross.md}
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: docker/setup-buildx-action@v3
+    - uses: docker/build-push-action@v6
+      with: {context: ., platforms: linux/amd64, push: false, load: true, tags: "uncontained-apiserver:ci"}
+    - name: starts and serves the API
+      run: |
+        docker run -d --name cp -p 6443:6443 uncontained-apiserver:ci
+        for i in $(seq 60); do docker cp cp:/data/pki/tokens.csv . 2>/dev/null && break; sleep 2; done
+        tok=$(head -1 tokens.csv | cut -d, -f1)
+        for i in $(seq 60); do curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/readyz && break; sleep 2; done; echo
+        for i in $(seq 30); do curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/apis/uncontained.dev/v1alpha1 && break; sleep 2; done
+        docker logs cp 2>&1 | tail -3
+        curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/apis/uncontained.dev/v1alpha1 >/dev/null

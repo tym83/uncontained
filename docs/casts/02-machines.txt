@@ -1,20 +1,24 @@
 # Machines: VMs in the workshop cluster, a MacBook behind NAT, CI runners
 $ kubectl get machines -o wide
-NAME          OS        ARCH    READY   RTT-MS   VERSION                                                    HOSTNAME                  CAPABILITIES      AGE
-macbook       darwin    arm64   True    234      macOS 26.4.1 (25E253)                                      MacBook-Air-tym83.local   ["wasm","exec"]   38s
-unc-9front    plan9     amd64   True    6        Plan 9 2000                                                cirno                     ["wasm","exec"]   9m10s
-unc-freebsd   freebsd   amd64   True    5        FreeBSD 15.0-RELEASE-p14                                   vm-instance-unc-freebsd   ["wasm","exec"]   26m
-unc-linux     linux     amd64   True    3        Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   vm-instance-unc-linux     ["wasm","exec"]   26m
-unc-netbsd    netbsd    amd64   True    4        NetBSD 10.1                                                vm-instance-unc-netbsd    ["wasm","exec"]   12m
-unc-omnios    illumos   amd64   True    3        SunOS 5.11 omnios-r151060-513bc64de92                      vm-instance-unc-omnios    ["wasm","exec"]   25m
-unc-openbsd   openbsd   amd64   True    79       OpenBSD 8.0                                                vm-instance-unc-openbsd   ["wasm","exec"]   25m
+NAME          OS        ARCH    READY   RTT-MS   VERSION                                                    HOSTNAME                                                              CAPABILITIES      AGE
+gh-macos      darwin    arm64   True    173      macOS 26.7.2 (25G332)                                      iad20-fj924-7609df26-afed-4915-b31c-f8c7f76154ff-CEF7DB752762.local   ["wasm","exec"]   2m4s
+gh-windows    windows   amd64   True    163      Microsoft Windows [Version 10.0.26100.33828]               runnervmop6rv                                                         ["wasm","exec"]   2m7s
+macbook       darwin    arm64   True    215      macOS 26.4.1 (25E253)                                      mac.lan                                                               ["wasm","exec"]   39m
+unc-9front    plan9     amd64   True    6        Plan 9 2000                                                cirno                                                                 ["wasm","exec"]   47m
+unc-freebsd   freebsd   amd64   True    6        FreeBSD 15.0-RELEASE-p14                                   vm-instance-unc-freebsd                                               ["wasm","exec"]   64m
+unc-linux     linux     amd64   True    3        Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   vm-instance-unc-linux                                                 ["wasm","exec"]   64m
+unc-netbsd    netbsd    amd64   True    3        NetBSD 10.1                                                vm-instance-unc-netbsd                                                ["wasm","exec"]   50m
+unc-omnios    illumos   amd64   True    3        SunOS 5.11 omnios-r151060-513bc64de92                      vm-instance-unc-omnios                                                ["wasm","exec"]   64m
+unc-openbsd   openbsd   amd64   True    4        OpenBSD 8.0                                                vm-instance-unc-openbsd                                               ["wasm","exec"]   64m
 $ kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,VERSION:.status.osVersion,AGENT:.status.agentVersion,RTT-MS:.status.rttMilliseconds
 NAME          OS        VERSION                                                    AGENT        RTT-MS
-macbook       darwin    macOS 26.4.1 (25E253)                                      v0.1.0-dev   234
-unc-9front    plan9     Plan 9 2000                                                v0.1.0-dev   4
-unc-freebsd   freebsd   FreeBSD 15.0-RELEASE-p14                                   v0.1.0-dev   4
-unc-linux     linux     Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   v0.1.0-dev   3
-unc-netbsd    netbsd    NetBSD 10.1                                                v0.1.0-dev   4
-unc-omnios    illumos   SunOS 5.11 omnios-r151060-513bc64de92                      v0.1.0-dev   3
-unc-openbsd   openbsd   OpenBSD 8.0                                                v0.1.0-dev   80
+gh-macos      darwin    macOS 26.7.2 (25G332)                                      0981c98      171
+gh-windows    windows   Microsoft Windows [Version 10.0.26100.33828]               0981c98      168
+macbook       darwin    macOS 26.4.1 (25E253)                                      v0.1.2-dev   217
+unc-9front    plan9     Plan 9 2000                                                v0.1.1-dev   6
+unc-freebsd   freebsd   FreeBSD 15.0-RELEASE-p14                                   v0.1.2-dev   6
+unc-linux     linux     Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   v0.1.2-dev   3
+unc-netbsd    netbsd    NetBSD 10.1                                                v0.1.2-dev   3
+unc-omnios    illumos   SunOS 5.11 omnios-r151060-513bc64de92                      v0.1.2-dev   3
+unc-openbsd   openbsd   OpenBSD 8.0                                                v0.1.2-dev   4
 

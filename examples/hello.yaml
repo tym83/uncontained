@@ -13,5 +13,5 @@ spec:
   - os: android
     command: [/system/bin/sh, -c, 'uname -a; echo "hello from $(getprop ro.product.model), Android $(getprop ro.build.version.release)"']
   - os: darwin
-    command: [/bin/sh, -c, 'uname -a; echo "hello from $(sw_vers -productName) $(sw_vers -productVersion)"']
+    command: [/bin/sh, -c, 'uname -srvm; echo "hello from $(sw_vers -productName) $(sw_vers -productVersion)"']
   - command: [/bin/sh, -c, 'uname -a; echo "hello from $(uname -s)"']
