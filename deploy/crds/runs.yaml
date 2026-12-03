@@ -1,0 +1,113 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: runs.uncontained.dev
+spec:
+  group: uncontained.dev
+  scope: Namespaced
+  names: {plural: runs, singular: run, kind: Run, listKind: RunList}
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    selectableFields:
+    - jsonPath: .spec.machineName
+    - jsonPath: .spec.program
+    additionalPrinterColumns:
+    - {name: PROGRAM, type: string, jsonPath: .spec.program}
+    - {name: MACHINE, type: string, jsonPath: .spec.machineName}
+    - {name: OS, type: string, jsonPath: .spec.os}
+    - {name: PHASE, type: string, jsonPath: .status.phase}
+    - {name: PID, type: integer, jsonPath: .status.pid, priority: 1}
+    - {name: EXIT, type: integer, jsonPath: .status.exitCode, priority: 1}
+    - {name: RESTARTS, type: integer, jsonPath: .status.restarts, priority: 1}
+    - {name: CHECKPOINT, type: integer, jsonPath: .status.checkpoint.sequence, priority: 1}
+    - {name: AGE, type: date, jsonPath: .metadata.creationTimestamp}
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              program: {type: string}
+              machineName: {type: string}
+              os: {type: string}
+              command: &strs {type: array, items: {type: string}}
+              args: *strs
+              env: &env
+                type: array
+                items:
+                  type: object
+                  required: [name]
+                  properties:
+                    name: {type: string}
+                    value: {type: string}
+              wasm:
+                type: object
+                properties:
+                  url: {type: string}
+                  sha256: {type: string}
+                  configMap:
+                    type: object
+                    required: [name, key]
+                    properties:
+                      name: {type: string}
+                      key: {type: string}
+                  args: *strs
+                  env: *env
+              app:
+                type: object
+                required: [name]
+                properties:
+                  name: {type: string}
+                  minMajor: {type: integer, format: int32}
+                  args: {type: array, items: {type: string}}
+              state:
+                type: object
+                required: [adapter]
+                properties:
+                  adapter: {type: string, enum: [wasm-file, chrome-cdp, profile-dir]}
+                  intervalSeconds: {type: integer, format: int32, minimum: 1}
+                  objectStore:
+                    type: object
+                    required: [endpoint, bucket, secretName]
+                    properties:
+                      endpoint: {type: string}
+                      bucket: {type: string}
+                      secretName: {type: string}
+              image: {type: string}
+              restartPolicy: {type: string, enum: [Always, OnFailure, Never]}
+          status:
+            type: object
+            properties:
+              phase: {type: string, enum: [Pending, Running, Succeeded, Failed, Released]}
+              machine: {type: string}
+              os: {type: string}
+              pid: {type: integer}
+              exitCode: {type: integer}
+              startedAt: {type: string, format: date-time}
+              finishedAt: {type: string, format: date-time}
+              restarts: {type: integer, format: int32}
+              message: {type: string}
+              output: {type: array, maxItems: 50, items: {type: string, maxLength: 1024}}
+              checkpoint:
+                type: object
+                properties:
+                  adapter: {type: string}
+                  data: {type: string, maxLength: 87384}
+                  sequence: {type: integer, format: int64}
+                  machine: {type: string}
+                  os: {type: string}
+                  time: {type: string, format: date-time}
+              history:
+                type: array
+                items:
+                  type: object
+                  required: [machine]
+                  properties:
+                    machine: {type: string}
+                    os: {type: string}
+                    since: {type: string, format: date-time}
+                    reason: {type: string}

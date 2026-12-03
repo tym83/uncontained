@@ -1,0 +1,54 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: machines.uncontained.dev
+spec:
+  group: uncontained.dev
+  scope: Cluster
+  names: {plural: machines, singular: machine, kind: Machine, listKind: MachineList, shortNames: [mach]}
+  versions:
+  - name: v1alpha1
+    served: true
+    storage: true
+    subresources: {status: {}}
+    additionalPrinterColumns:
+    - {name: OS, type: string, jsonPath: .status.os}
+    - {name: ARCH, type: string, jsonPath: .status.arch}
+    - {name: READY, type: string, jsonPath: '.status.conditions[?(@.type=="Ready")].status'}
+    - {name: RTT-MS, type: integer, jsonPath: .status.rttMilliseconds}
+    - {name: VERSION, type: string, jsonPath: .status.osVersion, priority: 1}
+    - {name: HOSTNAME, type: string, jsonPath: .status.hostname, priority: 1}
+    - {name: CAPABILITIES, type: string, jsonPath: .status.capabilities, priority: 1}
+    - {name: AGE, type: date, jsonPath: .metadata.creationTimestamp}
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              unschedulable: {type: boolean}
+          status:
+            type: object
+            properties:
+              os: {type: string}
+              arch: {type: string}
+              hostname: {type: string}
+              osVersion: {type: string}
+              agentVersion: {type: string}
+              capabilities: {type: array, items: {type: string}}
+              lastHeartbeat: {type: string, format: date-time}
+              rttMilliseconds: {type: integer, format: int64}
+              conditions:
+                type: array
+                x-kubernetes-list-type: map
+                x-kubernetes-list-map-keys: [type]
+                items:
+                  type: object
+                  required: [type, status]
+                  properties:
+                    type: {type: string}
+                    status: {type: string}
+                    reason: {type: string}
+                    message: {type: string}
+                    lastTransitionTime: {type: string, format: date-time}
