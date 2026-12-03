@@ -16,7 +16,7 @@ jobs:
     - name: build
       run: |
         mkdir -p out
-        go build -o out/ ./cmd/...
+        hack/build.sh out
     - name: integration
       run: hack/integration.sh out
     - uses: actions/upload-artifact@v4
