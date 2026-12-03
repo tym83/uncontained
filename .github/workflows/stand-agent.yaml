@@ -1,12 +1,18 @@
 name: stand-agent
-# Joins a GitHub-hosted runner (Windows, macOS) to a running control plane
-# for a while, with a join link from the secret UNC_JOIN_<OS>.
+# Joins GitHub-hosted runners (Windows, macOS) to a running control plane
+# for a while. No stored secret: the agent authenticates with this job's
+# GitHub OIDC token (audience "uncontained"), refreshed every four minutes;
+# the control plane trusts it through its AuthenticationConfiguration (see
+# docs/github-oidc.md).
 on:
   workflow_dispatch:
     inputs:
-      minutes: {description: "how long the agent runs", default: "30"}
+      server: {description: "API URL of the control plane", required: true}
+      minutes: {description: "how long the agents run", default: "30"}
       targets: {description: "JSON list of runners", default: '["windows-latest","macos-latest"]'}
-permissions: {contents: read}
+permissions:
+  contents: read
+  id-token: write
 jobs:
   agent:
     strategy:
@@ -20,16 +26,16 @@ jobs:
       with: {go-version-file: go.mod}
     - name: build
       shell: bash
-      run: go build -ldflags "-X github.com/tym83/uncontained/pkg/agent.Version=v0.1.0-dev" -o agent${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/uncontained-agent
+      run: go build -ldflags "-X github.com/tym83/uncontained/pkg/agent.Version=$(git describe --tags --always)" -o agent${{ runner.os == 'Windows' && '.exe' || '' }} ./cmd/uncontained-agent
     - name: run
       shell: bash
-      env:
-        JOIN_WINDOWS: ${{ secrets.UNC_JOIN_WINDOWS }}
-        JOIN_MACOS: ${{ secrets.UNC_JOIN_MACOS }}
       run: |
-        case "${{ runner.os }}" in Windows) link=$JOIN_WINDOWS ;; macOS) link=$JOIN_MACOS ;; esac
-        [ -n "$link" ] || { echo "no join link for ${{ runner.os }}"; exit 1; }
-        ./agent -join "$link" -state-dir "$RUNNER_TEMP/unc" &
+        name=gh-$(echo "${{ runner.os }}" | tr A-Z a-z)
+        tok=$RUNNER_TEMP/token
+        refresh() { curl -sf -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=uncontained" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])' > $tok.new && mv $tok.new $tok; }
+        refresh
+        (while true; do sleep 240; refresh; done) &
+        ./agent -server "${{ inputs.server }}" -token-file $tok -name $name -labels uncontained.dev/ci=github -state-dir "$RUNNER_TEMP/unc" &
         pid=$!
         sleep $(( ${{ inputs.minutes }} * 60 ))
         kill $pid || true
