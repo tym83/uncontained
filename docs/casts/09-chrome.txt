@@ -1,0 +1,82 @@
+$ kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,CAPABILITIES:.status.capabilities | grep -E 'NAME|chrome'
+NAME          OS        CAPABILITIES
+gh-macos      darwin    [wasm exec app:google-chrome@158]
+gh-windows    windows   [wasm exec app:google-chrome@158]
+macbook       darwin    [wasm exec app:google-chrome@158]
+$ kubectl get program chrome -o jsonpath='{.spec}' | python3 -m json.tool
+{
+    "app": {
+        "args": [
+            "--headless=new",
+            "https://cozystack.io",
+            "https://kubernetes.io/docs/concepts/architecture/"
+        ],
+        "minMajor": 120,
+        "name": "google-chrome"
+    },
+    "replicas": 1,
+    "restartPolicy": "Always",
+    "state": {
+        "adapter": "chrome-cdp",
+        "intervalSeconds": 10
+    }
+}
+$ kubectl get run chrome-0 -o wide
+NAME       PROGRAM   MACHINE   OS       PHASE     PLATFORM   PID    EXIT   RESTARTS   CHECKPOINT   AGE
+chrome-0   chrome    macbook   darwin   Running              9779                     1            11m
+# open one more tab in Chrome on the MacBook
+$ curl -s -X PUT 'http://127.0.0.1:50305/json/new?https://github.com/tym83/uncontained' | grep -m1 '"url"'
+   "url": "https://github.com/tym83/uncontained",
+$ sleep 12; kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | python3 -m json.tool
+{
+    "tabs": [
+        {
+            "title": "GitHub - tym83/uncontained: Kubernetes API without containers: a generic control plane (KEP-4080) and a tiny agent that runs OS processes on Linux, BSD, illumos, Windows, macOS, Android and Plan 9 \u00b7 GitHub",
+            "url": "https://github.com/tym83/uncontained"
+        },
+        {
+            "title": "Cluster Architecture | Kubernetes",
+            "url": "https://kubernetes.io/docs/concepts/architecture/"
+        },
+        {
+            "title": "Cozystack",
+            "url": "https://cozystack.io/"
+        }
+    ],
+    "machine": "macbook",
+    "os": "darwin"
+}
+$ kubectl uncontained move chrome-0 --to gh-windows
+run/chrome-0 moving to gh-windows
+$ until kubectl get run chrome-0 -o jsonpath='{.status.machine}' | grep -q gh-windows; do sleep 2; done; sleep 20; kubectl get run chrome-0 -o wide
+NAME       PROGRAM   MACHINE      OS        PHASE     PLATFORM   PID    EXIT   RESTARTS   CHECKPOINT   AGE
+chrome-0   chrome    gh-windows   windows   Running              6512                     4            12m
+$ kubectl uncontained output chrome-0 | grep -E 'restoring|opened'
+restoring 3 tabs saved on macbook (darwin)
+opened https://github.com/tym83/uncontained
+opened https://kubernetes.io/docs/concepts/architecture/
+opened https://cozystack.io/
+$ kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | python3 -m json.tool
+{
+    "tabs": [
+        {
+            "title": "Cozystack",
+            "url": "https://cozystack.io/"
+        },
+        {
+            "title": "Cluster Architecture | Kubernetes",
+            "url": "https://kubernetes.io/docs/concepts/architecture/"
+        },
+        {
+            "title": "GitHub - tym83/uncontained: Kubernetes API without containers: a generic control plane (KEP-4080) and a tiny agent that runs OS processes on Linux, BSD, illumos, Windows, macOS, Android and Plan 9 \u00b7 GitHub",
+            "url": "https://github.com/tym83/uncontained"
+        }
+    ],
+    "machine": "gh-windows",
+    "os": "windows"
+}
+$ kubectl get run chrome-0 -o jsonpath='{range .status.history[*]}{.since}  {.os}/{.machine}  ({.reason}){"\n"}{end}'
+2026-12-03T22:34:12Z  darwin/gh-macos  (placed)
+2026-12-03T22:34:58Z  darwin/macbook  (moved from gh-macos)
+2026-12-03T22:46:26Z  windows/gh-windows  (moved from macbook)
+

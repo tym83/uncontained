@@ -1,0 +1,23 @@
+# the agent: standard library and wazero only
+$ kubectl --context admin@workshop -n tenant-physis exec unc-build -- sh -c 'cd /work/repo && for t in linux/amd64 linux/arm64 windows/amd64 darwin/arm64 freebsd/amd64 openbsd/amd64 netbsd/amd64 illumos/amd64 android/arm64 plan9/amd64 plan9/386 js/wasm; do printf "%-15s " $t; GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/uncontained-agent && echo ok; done'
+linux/amd64     ok
+linux/arm64     ok
+windows/amd64   ok
+darwin/arm64    ok
+freebsd/amd64   ok
+openbsd/amd64   ok
+netbsd/amd64    ok
+illumos/amd64   ok
+android/arm64   ok
+plan9/amd64     ok
+plan9/386       ok
+js/wasm         ok
+# the apiserver: Kubernetes v1.37.3 and etcd v3.7.0
+$ kubectl --context admin@workshop -n tenant-physis exec unc-build -- sh -c 'cd /work/repo && for t in linux/amd64 darwin/arm64 windows/amd64 freebsd/amd64 illumos/amd64 plan9/amd64; do printf "%-15s " $t; GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/uncontained-apiserver 2>/tmp/e && echo ok || grep -m1 -o "[a-z0-9_]*\.go:[0-9]*:[0-9]*: .*" /tmp/e; done'
+linux/amd64     ok
+darwin/arm64    ok
+windows/amd64   ok
+freebsd/amd64   util.go:212:23: undefined: possibleCPUs
+illumos/amd64   serving_unix.go:31:69: undefined: unix.SO_REUSEPORT
+plan9/amd64     db.go:253:11: undefined: flock
+
