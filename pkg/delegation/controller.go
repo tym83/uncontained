@@ -133,6 +133,9 @@ func (d *delegator) rebuild(store cache.Store, s chain.Start) {
 			}
 			if b != nil {
 				nb.available.Store(b.available.Load())
+			} else {
+				// Do not wait for the next tick to start serving.
+				go func(b *backend) { b.available.Store(probe(b.rt, b.base.String()+"/api/v1") == nil) }(nb)
 			}
 			b = nb
 		}

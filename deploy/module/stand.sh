@@ -158,7 +158,13 @@ core() {
   sed "s#https://127.0.0.1:[0-9]*#https://$IP:6443#" $S/core/admin.kubeconfig > $S/admin.kubeconfig
   for _ in $(seq 1 120); do kubectl get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done
   kubectl get --raw /readyz; echo
-  for _ in $(seq 1 60); do kubectl get ns kube-system >/dev/null 2>&1 && kubectl get crd resourcedelegations.uncontained.dev >/dev/null 2>&1 && break; sleep 1; done
+  # The core's own bootstrap (namespaces, uncontained CRDs) runs after start.
+  for _ in $(seq 1 90); do
+    kubectl get ns kube-system uncontained-system >/dev/null 2>&1 &&
+      kubectl get crd resourcedelegations.uncontained.dev programs.uncontained.dev machines.uncontained.dev >/dev/null 2>&1 && break
+    sleep 1
+  done
+  sleep 3
   kubectl apply -f $HERE/manifests/core-rbac.yaml
 }
 

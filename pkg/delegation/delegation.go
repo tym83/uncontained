@@ -93,6 +93,16 @@ func (d *delegator) wrap(next http.Handler) http.Handler {
 				b.proxy(w, r)
 				return
 			}
+			// Namespaces and service accounts are the core's, but the
+			// module's admission needs them before the first pod comes:
+			// copy each new one synchronously (the mirror in
+			// deploy/module/mirror keeps them in step afterwards).
+			if info.Verb == "create" && info.Subresource == "" && (info.Resource == "namespaces" || info.Resource == "serviceaccounts") {
+				if b := t.backendFor("pods"); b != nil {
+					d.createThrough(w, r, next, b, info)
+					return
+				}
+			}
 			// The core issues service account tokens, but its TokenRequest
 			// cannot see pods: verify the pod at the module, then bind the
 			// token to nothing (docs/resource-delegation.md, "Tokens").

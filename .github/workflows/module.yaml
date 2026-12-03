@@ -44,6 +44,7 @@ jobs:
     - name: an uncontained machine and a Program on the core
       run: |
         sudo -E bash -c '
+          set -euo pipefail
           export KUBECONFIG=/opt/unc/admin.kubeconfig PATH=/opt/unc/bin:/opt/unc/ours:$PATH
           n=$(hostname | tr A-Z a-z)
           link=$(kubectl-uncontained join $n)
@@ -71,6 +72,18 @@ jobs:
       run: sudo -E S=/opt/unc deploy/module/stand.sh install node addons
     - name: record - workloads
       run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh workload' casts/03-workloads.cast" /dev/null
+    - name: diagnostics
+      if: always()
+      run: |
+        sudo -E bash -c '
+          export KUBECONFIG=/opt/unc/admin.kubeconfig PATH=/opt/unc/bin:/opt/unc/ours:$PATH
+          kubectl get pods -A -o wide; kubectl get svc,endpointslices -A
+          iptables-save | grep -c KUBE- || true
+          iptables-save -t nat | grep -E "KUBE-SVC|KUBE-SEP" | head -20
+          journalctl -u unc-mod-proxy --no-pager | tail -20
+          kubectl -n kube-system logs deploy/coredns --tail=20
+          kubectl run diag --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --rm -i --command -- sh -c "cat /etc/resolv.conf; nslookup web.default.svc.cluster.local; wget -qO- -T 5 http://web.default/hostname; wget -qO- -T 5 http://$(kubectl get svc web -o jsonpath={.spec.clusterIP})/hostname; wget -qO- -T5 http://$(kubectl get pod -l app=web -o jsonpath={.items[0].status.podIP}):8080/hostname" || true
+        '
     - name: conformance
       if: env.CONFORMANCE != 'none'
       timeout-minutes: 280
@@ -100,7 +113,7 @@ jobs:
       if: always()
       run: |
         mkdir -p logs
-        for u in $(systemctl list-units --all --plain --no-legend 'unc-*' | awk '{print $1}'); do sudo journalctl -u $u --no-pager > logs/$u.log 2>&1; done
+        for u in unc-core unc-agent unc-mod-etcd unc-mod-apiserver unc-mod-mirror unc-mod-kcm unc-mod-scheduler unc-mod-containerd unc-mod-kubelet unc-mod-proxy; do sudo journalctl -u $u --no-pager > logs/$u.log 2>&1; done
         sudo cp /opt/unc/module-registration.yaml logs/ 2>/dev/null || true
         sudo chown -R $USER logs
     - uses: actions/upload-artifact@v4
