@@ -179,9 +179,18 @@ checks that the pod exists, runs as that service account and has the
 referenced UID, and signs a pod-bound token with the core's signing key and
 the upstream claims code (`k8s.io/kubernetes/pkg/serviceaccount.Claims`),
 including the one-year extension of the kubelet's default 3607-second
-tokens. The core's token authenticator validates the binding by looking the
-pod up through its loopback client, which the same wrapper sends to the
-module, so a token stops working when its pod is deleted.
+tokens.
+
+The core's token authenticator validates such a token by looking the pod
+(and node) up through its token getter, and the generic sample's getter
+answers NotFound for every pod
+(`pkg/controlplane/apiserver/samples/generic/server/serviceaccounts.go`), so
+the core rejected its own tokens ("service account token has been
+invalidated"). `delegation.TokenGetter` wraps that getter: pods and nodes
+are read from the module serving them, everything else as before. It is set
+as `Authentication.ServiceAccounts.OptionalTokenGetter` in
+`cmd/uncontained-apiserver`. A token therefore stops working when its pod is
+deleted, as in a full cluster.
 
 A first version issued the token unbound; the kubelet keys its token cache
 by the bound pod's UID and panicked on such a token
