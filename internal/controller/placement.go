@@ -99,10 +99,79 @@ func variantFor(p *api.Program, os, arch string) *api.Variant {
 	return def
 }
 
+// Platform ranks: lower is better. A build that runs as a plain process
+// on the machine beats one in an OS-level sandbox, which beats a virtual
+// machine, which beats the portable wasm build.
+const (
+	rankNative = iota
+	rankSandbox
+	rankVM
+	rankWasm
+	rankNone
+)
+
+// containerCap parses "container:<os>/<arch>[;isolation=<kind>]".
+func containerCap(c string) (plat, isolation string, ok bool) {
+	rest, ok := strings.CutPrefix(c, "container:")
+	if !ok {
+		return "", "", false
+	}
+	plat, attrs, _ := strings.Cut(rest, ";")
+	isolation = "process"
+	for _, a := range strings.Split(attrs, ";") {
+		if v, ok := strings.CutPrefix(a, "isolation="); ok {
+			isolation = v
+		}
+	}
+	return plat, isolation, true
+}
+
+// platformFor chooses the best of the program's builds for the machine and
+// says how it would run there; ok is false when none can.
+func platformFor(p *api.Program, m *api.Machine) (choice string, rank int, ok bool) {
+	rank = rankNone
+	native := m.Status.OS + "/" + m.Status.Arch
+	consider := func(c string, r int) {
+		if r < rank {
+			choice, rank = c, r
+		}
+	}
+	for _, plat := range p.Spec.Platforms {
+		plat = strings.Join(strings.SplitN(plat, "/", 3)[:2], "/")
+		if plat == "wasip1/wasm" {
+			if p.Spec.Wasm != nil && hasCap(m, api.CapabilityWasm) {
+				consider(plat+";wasm", rankWasm)
+			}
+			continue
+		}
+		if p.Spec.Image == "" && plat == native && hasCap(m, api.CapabilityExec) && variantFor(p, m.Status.OS, m.Status.Arch) != nil {
+			consider(plat+";native", rankNative)
+		}
+		for _, c := range m.Status.Capabilities {
+			cp, iso, isC := containerCap(c)
+			if !isC || cp != plat || p.Spec.Image == "" {
+				continue
+			}
+			r := rankSandbox
+			if iso == "vm" {
+				r = rankVM
+			} else if plat == native && iso == "process" {
+				r = rankNative
+			}
+			consider(plat+";isolation="+iso, r)
+		}
+	}
+	return choice, rank, rank != rankNone
+}
+
 // eligible tells whether the program can run on the machine at all.
 func eligible(p *api.Program, m *api.Machine) bool {
 	if m.Spec.Unschedulable || m.Status.OS == "" || !matches(p.Spec.Selector, m.Labels) {
 		return false
+	}
+	if len(p.Spec.Platforms) > 0 {
+		_, _, ok := platformFor(p, m)
+		return ok
 	}
 	switch {
 	case p.Spec.Wasm != nil:
@@ -119,6 +188,16 @@ func eligible(p *api.Program, m *api.Machine) bool {
 	default:
 		return hasCap(m, api.CapabilityExec) && variantFor(p, m.Status.OS, m.Status.Arch) != nil
 	}
+}
+
+// platformRank is the rank of the best build for m, or rankNative when the
+// program lists no platforms.
+func platformRank(p *api.Program, m *api.Machine) int {
+	if len(p.Spec.Platforms) == 0 {
+		return rankNative
+	}
+	_, r, _ := platformFor(p, m)
+	return r
 }
 
 func ready(m *api.Machine) bool {
@@ -141,7 +220,18 @@ func resolve(p *api.Program, r *api.Run, m *api.Machine) {
 	}
 	r.Spec.Wasm, r.Spec.App, r.Spec.State, r.Spec.Image = p.Spec.Wasm, p.Spec.App, p.Spec.State, p.Spec.Image
 	r.Spec.Command, r.Spec.Args, r.Spec.Env = nil, nil, nil
-	if p.Spec.Wasm == nil && p.Spec.App == nil && p.Spec.Image == "" {
+	r.Spec.Platform = ""
+	if len(p.Spec.Platforms) > 0 {
+		r.Spec.Platform, _, _ = platformFor(p, m)
+		// A program with several builds runs exactly one of them here.
+		if !strings.HasSuffix(r.Spec.Platform, ";wasm") {
+			r.Spec.Wasm = nil
+		}
+		if strings.HasSuffix(r.Spec.Platform, ";native") {
+			r.Spec.Image = ""
+		}
+	}
+	if r.Spec.Wasm == nil && p.Spec.App == nil && r.Spec.Image == "" {
 		if v := variantFor(p, m.Status.OS, m.Status.Arch); v != nil {
 			r.Spec.Command, r.Spec.Args, r.Spec.Env = v.Command, v.Args, v.Env
 		}
@@ -155,11 +245,13 @@ func resolve(p *api.Program, r *api.Run, m *api.Machine) {
 }
 
 // pick chooses a machine for one more Run of p: ready and eligible, with
-// the fewest Runs of this program, then the highest preference, then the
-// fewest Runs overall, then by name.
+// the fewest Runs of this program, then the best platform match (native
+// before sandboxed before virtualised before wasm), then the highest
+// preference, then the fewest Runs overall, then by name.
 func pick(p *api.Program, machines []*api.Machine, perProgram, total map[string]int, exclude string) *api.Machine {
 	type cand struct {
 		m      *api.Machine
+		rank   int
 		weight int32
 	}
 	var cs []cand
@@ -173,7 +265,7 @@ func pick(p *api.Program, machines []*api.Machine, perProgram, total map[string]
 				w += pr.Weight
 			}
 		}
-		cs = append(cs, cand{m, w})
+		cs = append(cs, cand{m, platformRank(p, m), w})
 	}
 	if len(cs) == 0 {
 		return nil
@@ -182,6 +274,9 @@ func pick(p *api.Program, machines []*api.Machine, perProgram, total map[string]
 		a, b := cs[i], cs[j]
 		if perProgram[a.m.Name] != perProgram[b.m.Name] {
 			return perProgram[a.m.Name] < perProgram[b.m.Name]
+		}
+		if a.rank != b.rank {
+			return a.rank < b.rank
 		}
 		if a.weight != b.weight {
 			return a.weight > b.weight

@@ -1,0 +1,21 @@
+# One program, several builds: machines with a native build run it as a
+# process, the rest run the portable wasm build. Replace FILES with a URL
+# that serves the native binaries as primes-<os>-<arch>.
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: primes-builds
+spec:
+  restartPolicy: Never
+  platforms: [linux/amd64, freebsd/amd64, openbsd/amd64, wasip1/wasm]
+  variants:
+  - command:
+    - /bin/sh
+    - -c
+    - |
+      b=/tmp/primes-$$; u=FILES/primes-$(uname -s | tr A-Z a-z)-amd64
+      curl -sfo $b $u 2>/dev/null || fetch -qo $b $u 2>/dev/null || ftp -o $b $u >/dev/null
+      chmod +x $b && PRIMES_STEPS=3 $b; rm -f $b
+  wasm:
+    configMap: {name: primes-wasm, key: primes.wasm}
+    env: [{name: PRIMES_STEPS, value: "3"}]

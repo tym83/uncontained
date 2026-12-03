@@ -52,3 +52,53 @@ func TestHasApp(t *testing.T) {
 		t.Fatal("app version matching is wrong")
 	}
 }
+
+func TestPlatformsPreferNative(t *testing.T) {
+	p := &api.Program{Spec: api.ProgramSpec{
+		Platforms: []string{"linux/amd64", "freebsd/amd64", "wasip1/wasm"},
+		Variants:  []api.Variant{{Command: []string{"./primes"}}},
+		Wasm:      &api.WasmSpec{URL: "x", SHA256: "y"},
+	}}
+	ms := []*api.Machine{
+		machine("a-p9", "plan9", true, "wasm", "exec"),
+		machine("b-bsd", "freebsd", true, "wasm", "exec"),
+		machine("c-mac", "darwin", true, "exec"),
+	}
+	if got := pick(p, ms, map[string]int{}, map[string]int{}, ""); got == nil || got.Name != "b-bsd" {
+		t.Fatalf("picked %v, want the native freebsd build", got)
+	}
+	if eligible(p, ms[2]) {
+		t.Fatal("darwin has neither a build nor wasm")
+	}
+	r := &api.Run{}
+	resolve(p, r, ms[0])
+	if r.Spec.Platform != "wasip1/wasm;wasm" || r.Spec.Wasm == nil || r.Spec.Command != nil {
+		t.Fatalf("plan9 run: %+v", r.Spec)
+	}
+	resolve(p, r, ms[1])
+	if r.Spec.Platform != "freebsd/amd64;native" || r.Spec.Wasm != nil || r.Spec.Command[0] != "./primes" {
+		t.Fatalf("freebsd run: %+v", r.Spec)
+	}
+}
+
+func TestPlatformsContainerIsolation(t *testing.T) {
+	p := &api.Program{Spec: api.ProgramSpec{Image: "ghcr.io/x/y:1", Platforms: []string{"linux/amd64", "linux/arm64"}}}
+	vm := machine("a-mac", "darwin", true, "container:linux/arm64;isolation=vm")
+	jail := machine("b-bsd", "freebsd", true, "container:linux/amd64;isolation=jail")
+	lin := machine("c-lin", "linux", true, "container:linux/amd64;isolation=namespaces")
+	none := machine("d-win", "windows", true, "container:windows/amd64;isolation=process")
+	if eligible(p, none) {
+		t.Fatal("windows container driver cannot run a linux image")
+	}
+	if got := pick(p, []*api.Machine{vm, jail, lin}, map[string]int{}, map[string]int{}, ""); got.Name != "b-bsd" && got.Name != "c-lin" {
+		t.Fatalf("picked %s, want a sandbox before a VM", got.Name)
+	}
+	if got := pick(p, []*api.Machine{vm, jail}, map[string]int{}, map[string]int{}, ""); got.Name != "b-bsd" {
+		t.Fatalf("picked %s", got.Name)
+	}
+	r := &api.Run{}
+	resolve(p, r, vm)
+	if r.Spec.Platform != "linux/arm64;isolation=vm" || r.Spec.Image == "" {
+		t.Fatalf("vm run: %+v", r.Spec)
+	}
+}

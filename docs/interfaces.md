@@ -47,11 +47,32 @@ them.
 | `variants[]` | `{os, arch, command, args, env}`; exact os+arch, then os, then the variant without os |
 | `wasm` | `{url + sha256 | configMap{name,key}, args, env}` |
 | `app` | `{name, minMajor, args}` |
-| `image` | OCI reference (multi-platform index); `platforms[]` may narrow it |
+| `image` | OCI reference (multi-platform index) |
+| `platforms[]` | the builds the program has, `os/arch` or `wasip1/wasm`; see Platform placement below |
 | `state` | `{adapter: wasm-file | chrome-cdp | profile-dir, intervalSeconds, objectStore{endpoint,bucket,secretName}}` |
 | `restartPolicy` | `Always`, `OnFailure`, `Never` (default) |
 
-Exactly one of `variants`, `wasm`, `app`, `image` is meant to be set.
+Without `platforms`, exactly one of `variants`, `wasm`, `app`, `image` is
+meant to be set. With `platforms`, a program may carry several builds at
+once (for example native `variants` for linux and freebsd plus a `wasm`
+module for everything else), and each Run gets exactly one of them.
+
+#### Platform placement
+
+For every machine the controller ranks the builds it can run:
+
+1. native: `os/arch` equals the machine's and it has `exec` (variants), or a
+   `container:<os>/<arch>;isolation=process` driver for that platform (image);
+2. sandbox: a container driver with `isolation` `jail`, `zone`, `namespaces`
+   or `sandbox` (a Linux image in a FreeBSD jail, an illumos lx zone);
+3. vm: a container driver with `isolation=vm` (a Linux image on a Mac);
+4. wasm: `wasip1/wasm` on a machine with the `wasm` capability.
+
+A machine with no build is not eligible. In replicas mode the controller
+spreads Runs first, then picks the best rank, then the preferred machines.
+The choice is written to `Run.spec.platform`, e.g. `freebsd/amd64;native`,
+`linux/amd64;isolation=jail`, `wasip1/wasm;wasm`, and shown by
+`kubectl get runs -o wide`.
 
 ### Run (namespaced, created by the controller)
 

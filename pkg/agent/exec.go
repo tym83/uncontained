@@ -30,6 +30,7 @@ func startExec(spec api.RunSpec, out io.Writer) (process, error) {
 			cmd.Env = append(cmd.Env, e)
 		}
 	}
+	cmd.Env = append(cmd.Env, "UNCONTAINED_MACHINE="+spec.MachineName, "UNCONTAINED_OS="+spec.OS)
 	for _, e := range spec.Env {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
 	}

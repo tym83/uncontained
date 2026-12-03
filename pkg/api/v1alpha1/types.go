@@ -123,8 +123,14 @@ type ProgramSpec struct {
 	State *StateSpec `json:"state,omitempty"`
 	// Image is an OCI image reference run by a container driver that
 	// matches the image's platform.
-	Image         string `json:"image,omitempty"`
-	RestartPolicy string `json:"restartPolicy,omitempty"`
+	Image string `json:"image,omitempty"`
+	// Platforms lists the builds the program has, as "os/arch" (for an
+	// image, the platforms of its index; "wasip1/wasm" for a module). A
+	// machine is eligible when it can run one of them, and a build that
+	// runs natively on it is preferred to one that needs a container
+	// driver or a virtual machine.
+	Platforms     []string `json:"platforms,omitempty"`
+	RestartPolicy string   `json:"restartPolicy,omitempty"`
 }
 
 // AppSpec names an installed application, matched against the machine's
@@ -229,15 +235,18 @@ type RunSpec struct {
 	Program     string `json:"program,omitempty"`
 	MachineName string `json:"machineName,omitempty"`
 	// OS of the machine the command below was resolved for.
-	OS            string     `json:"os,omitempty"`
-	Command       []string   `json:"command,omitempty"`
-	Args          []string   `json:"args,omitempty"`
-	Env           []EnvVar   `json:"env,omitempty"`
-	Wasm          *WasmSpec  `json:"wasm,omitempty"`
-	App           *AppSpec   `json:"app,omitempty"`
-	State         *StateSpec `json:"state,omitempty"`
-	Image         string     `json:"image,omitempty"`
-	RestartPolicy string     `json:"restartPolicy,omitempty"`
+	OS      string     `json:"os,omitempty"`
+	Command []string   `json:"command,omitempty"`
+	Args    []string   `json:"args,omitempty"`
+	Env     []EnvVar   `json:"env,omitempty"`
+	Wasm    *WasmSpec  `json:"wasm,omitempty"`
+	App     *AppSpec   `json:"app,omitempty"`
+	State   *StateSpec `json:"state,omitempty"`
+	Image   string     `json:"image,omitempty"`
+	// Platform is the build chosen for the machine and how it runs there:
+	// "os/arch" plus ";native", ";isolation=<kind>" or ";wasm".
+	Platform      string `json:"platform,omitempty"`
+	RestartPolicy string `json:"restartPolicy,omitempty"`
 }
 
 const (
