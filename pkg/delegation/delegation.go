@@ -28,8 +28,11 @@ import (
 	"github.com/tym83/uncontained/pkg/chain"
 )
 
+// the one delegator of the process, also used by TokenGetter.
+var theDelegator = &delegator{}
+
 func init() {
-	d := &delegator{}
+	d := theDelegator
 	chain.Register(d.wrap)
 	chain.OnStart(d.start)
 }

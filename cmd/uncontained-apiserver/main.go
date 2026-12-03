@@ -44,7 +44,7 @@ import (
 	"github.com/tym83/uncontained/pkg/chain"
 	// Resource-level delegation of container resources to a removable
 	// module (docs/resource-delegation.md).
-	_ "github.com/tym83/uncontained/pkg/delegation"
+	"github.com/tym83/uncontained/pkg/delegation"
 )
 
 func init() {
@@ -127,6 +127,9 @@ func main() {
 
 func newCommand(o ours, files uapiserver.Files) *cobra.Command {
 	s := server.NewOptions()
+	// Tokens bound to pods and nodes of a container module validate
+	// against the module (pkg/delegation); without one, as before.
+	s.Authentication.ServiceAccounts.OptionalTokenGetter = delegation.TokenGetter(s.Authentication.ServiceAccounts.OptionalTokenGetter)
 	cmd := &cobra.Command{
 		Use: "uncontained-apiserver",
 		Long: `uncontained-apiserver serves the Kubernetes API without the container
