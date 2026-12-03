@@ -1,0 +1,37 @@
+$ grep -A3 -E '^  (platforms|wasm):' examples/platforms.yaml
+  platforms: [linux/amd64, freebsd/amd64, openbsd/amd64, wasip1/wasm]
+  variants:
+  - command:
+    - /bin/sh
+--
+  wasm:
+    configMap: {name: primes-wasm, key: primes.wasm}
+    env: [{name: PRIMES_STEPS, value: "3"}]
+$ sed 's|FILES|http://10.96.109.112:8080|' examples/platforms.yaml | kubectl apply -f -
+program.uncontained.dev/primes-builds created
+$ sleep 20; kubectl get runs -l uncontained.dev/program=primes-builds -o custom-columns=RUN:.metadata.name,OS:.spec.os,PLATFORM:.spec.platform,PHASE:.status.phase
+RUN                         OS        PLATFORM               PHASE
+primes-builds-gh-macos      darwin    wasip1/wasm;wasm       Succeeded
+primes-builds-gh-windows    windows   wasip1/wasm;wasm       Succeeded
+primes-builds-macbook       darwin    wasip1/wasm;wasm       Succeeded
+primes-builds-unc-9front    plan9     wasip1/wasm;wasm       Succeeded
+primes-builds-unc-freebsd   freebsd   freebsd/amd64;native   Succeeded
+primes-builds-unc-linux     linux     linux/amd64;native     Succeeded
+primes-builds-unc-netbsd    netbsd    wasip1/wasm;wasm       Succeeded
+primes-builds-unc-omnios    illumos   wasip1/wasm;wasm       Succeeded
+primes-builds-unc-openbsd   openbsd   openbsd/amd64;native   Succeeded
+$ kubectl uncontained output primes-builds-unc-linux | sed -n '2,3p'
+build linux/amd64 on linux/unc-linux
+step 1 on linux/unc-linux: 2262 primes below 20002, last 19997
+$ kubectl uncontained output primes-builds-unc-9front | sed -n '2,3p'
+build wasip1/wasm on plan9/unc-9front
+step 1 on plan9/unc-9front: 2262 primes below 20002, last 19997
+$ kubectl uncontained output primes-builds-gh-windows | sed -n '2,3p'
+build wasip1/wasm on windows/gh-windows
+step 1 on windows/gh-windows: 2262 primes below 20002, last 19997
+$ kubectl uncontained output primes-builds-macbook | sed -n '2,3p'
+build wasip1/wasm on darwin/macbook
+step 1 on darwin/macbook: 2262 primes below 20002, last 19997
+$ kubectl delete program primes-builds
+program.uncontained.dev "primes-builds" deleted from default namespace
+
