@@ -1,0 +1,11 @@
+# A multi-platform OCI image whose variants are native builds; each machine
+# pulls the variant for its own OS and runs it as a process. REGISTRY is a
+# registry the machines can reach (see hack/demo/10-image.sh).
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: primes-image
+spec:
+  restartPolicy: Never
+  image: REGISTRY/primes:v1
+  platforms: [linux/amd64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64]

@@ -1,0 +1,46 @@
+$ env KUBECONFIG=/Users/tym83/workshop.txt kubectl --context admin@workshop -n tenant-physis exec unc-build -- /data/bin/crane manifest --insecure 127.0.0.1:5000/primes:v1 | python3 -c 'import json,sys; [print(m["platform"]["os"]+"/"+m["platform"]["architecture"], m["digest"][:19]) for m in json.load(sys.stdin)["manifests"]]'
+linux/amd64 sha256:9fbd01969edd
+linux/arm64 sha256:5ffb76310ff3
+freebsd/amd64 sha256:4ea2df08664b
+openbsd/amd64 sha256:f082910c4629
+netbsd/amd64 sha256:9576e847c2e5
+illumos/amd64 sha256:3226e1334b6a
+darwin/arm64 sha256:0ef3589ab546
+$ kubectl get machines -o custom-columns=NAME:.metadata.name,CAPABILITIES:.status.capabilities
+NAME          CAPABILITIES
+gh-macos      [wasm exec app:google-chrome@158]
+gh-windows    [wasm exec app:google-chrome@158]
+macbook       [container:darwin/arm64;isolation=process wasm exec app:google-chrome@158]
+unc-9front    [wasm exec]
+unc-freebsd   [container:freebsd/amd64;isolation=process wasm exec]
+unc-linux     [container:linux/amd64;isolation=process wasm exec]
+unc-netbsd    [container:netbsd/amd64;isolation=process wasm exec]
+unc-omnios    [container:illumos/amd64;isolation=process wasm exec]
+unc-openbsd   [container:openbsd/amd64;isolation=process wasm exec]
+$ sed 's|REGISTRY|10.96.206.241:5000|' examples/image.yaml | kubectl apply -f -
+program.uncontained.dev/primes-image created
+$ sleep 20; kubectl get runs -l uncontained.dev/program=primes-image -o custom-columns=RUN:.metadata.name,PLATFORM:.spec.platform,PHASE:.status.phase
+RUN                        PLATFORM                          PHASE
+primes-image-unc-freebsd   freebsd/amd64;isolation=process   Succeeded
+primes-image-unc-linux     linux/amd64;isolation=process     Succeeded
+primes-image-unc-netbsd    netbsd/amd64;isolation=process    Succeeded
+primes-image-unc-omnios    illumos/amd64;isolation=process   Succeeded
+primes-image-unc-openbsd   openbsd/amd64;isolation=process   Succeeded
+$ kubectl uncontained output primes-image-unc-linux | head -4
+image 10.96.206.241:5000/primes:v1@sha256:9fbd01969edd, linux/amd64, isolation=process
+resumed at n=2 with 0 primes; path linux/unc-linux
+build linux/amd64 on linux/unc-linux
+step 1 on linux/unc-linux: 2262 primes below 20002, last 19997
+$ kubectl uncontained output primes-image-unc-omnios | head -4
+image 10.96.206.241:5000/primes:v1@sha256:3226e1334b6a, illumos/amd64, isolation=process
+resumed at n=2 with 0 primes; path illumos/unc-omnios
+build illumos/amd64 on illumos/unc-omnios
+step 1 on illumos/unc-omnios: 2262 primes below 20002, last 19997
+$ kubectl uncontained output primes-image-unc-netbsd | head -4
+image 10.96.206.241:5000/primes:v1@sha256:9576e847c2e5, netbsd/amd64, isolation=process
+resumed at n=2 with 0 primes; path netbsd/unc-netbsd
+build netbsd/amd64 on netbsd/unc-netbsd
+step 1 on netbsd/unc-netbsd: 2262 primes below 20002, last 19997
+$ kubectl delete program primes-image
+program.uncontained.dev "primes-image" deleted from default namespace
+

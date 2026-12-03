@@ -20,23 +20,27 @@ import (
 
 func main() {
 	var (
-		server     = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
-		token      = flag.String("token", "", "bearer token")
-		tokenFile  = flag.String("token-file", "", "file with the bearer token")
-		caFile     = flag.String("ca-file", "", "PEM file with the CA to trust (default: system roots)")
-		insecure   = flag.Bool("insecure-skip-tls-verify", false, "do not verify the server certificate (testing only)")
-		joinLink   = flag.String("join", "", "uncontained://join link with server, token, CA and name")
-		name       = flag.String("name", "", "Machine name (default: host name)")
-		labels     = flag.String("labels", "", "extra Machine labels, k=v,k2=v2")
-		heartbeat  = flag.Duration("heartbeat", 10*time.Second, "heartbeat interval")
-		lease      = flag.Duration("lease-duration", 40*time.Second, "how long the machine stays Ready without a heartbeat")
-		stateDir   = flag.String("state-dir", "", "directory for the wasm cache and run state")
-		statusFile = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
-		noExec     = flag.Bool("disable-exec", false, "do not offer the exec capability")
-		resync     = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
-		version    = flag.Bool("version", false, "print the version and exit")
+		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
+		token       = flag.String("token", "", "bearer token")
+		tokenFile   = flag.String("token-file", "", "file with the bearer token")
+		caFile      = flag.String("ca-file", "", "PEM file with the CA to trust (default: system roots)")
+		insecure    = flag.Bool("insecure-skip-tls-verify", false, "do not verify the server certificate (testing only)")
+		joinLink    = flag.String("join", "", "uncontained://join link with server, token, CA and name")
+		name        = flag.String("name", "", "Machine name (default: host name)")
+		labels      = flag.String("labels", "", "extra Machine labels, k=v,k2=v2")
+		heartbeat   = flag.Duration("heartbeat", 10*time.Second, "heartbeat interval")
+		lease       = flag.Duration("lease-duration", 40*time.Second, "how long the machine stays Ready without a heartbeat")
+		stateDir    = flag.String("state-dir", "", "directory for the wasm cache and run state")
+		statusFile  = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
+		noExec      = flag.Bool("disable-exec", false, "do not offer the exec capability")
+		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
+		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
+		version     = flag.Bool("version", false, "print the version and exit")
 	)
 	flag.Parse()
+	if *insecureReg != "" {
+		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
+	}
 	if *version {
 		fmt.Printf("uncontained-agent %s %s/%s\n", agent.Version, runtime.GOOS, runtime.GOARCH)
 		return
