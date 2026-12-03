@@ -1,0 +1,30 @@
+$ kubectl patch program primes --type merge -p '{"spec":{"preferred":[{"weight":10,"selector":{"matchLabels":{"uncontained.dev/os":"freebsd"}}}]}}'
+program.uncontained.dev/primes patched (no change)
+$ kubectl uncontained move primes-0 --to macbook
+run/primes-0 moving to macbook
+$ until kubectl get run primes-0 -o jsonpath={.status.machine} | grep -q macbook; do sleep 3; done; sleep 8; kubectl get run primes-0 -o wide
+NAME       PROGRAM   MACHINE   OS       PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
+primes-0   primes    macbook   darwin   Running                           697          39m
+$ kubectl uncontained output primes-0 | grep step | tail -2
+step 2102 on darwin/macbook: 2549883 primes below 42040002, last 42039967
+step 2103 on darwin/macbook: 2551019 primes below 42060002, last 42059999
+# the lid closes: the agent on the MacBook stops
+$ kubectl get machines macbook
+NAME      OS       ARCH    READY   RTT-MS   AGE
+macbook   darwin   arm64   True    183      24m
+$ until kubectl get machine macbook -o jsonpath='{.status.conditions[0].status}' | grep -q False; do sleep 5; done; kubectl get machines macbook; kubectl get machine macbook -o jsonpath='{.status.conditions[0].message}{"\n"}'
+NAME      OS       ARCH    READY   RTT-MS   AGE
+macbook   darwin   arm64   False   183      25m
+no heartbeat for 1m0s (limit 1m0s)
+$ sleep 10; kubectl get run primes-0 -o wide
+NAME       PROGRAM   MACHINE       OS        PHASE     PID   EXIT   RESTARTS   CHECKPOINT   AGE
+primes-0   primes    unc-freebsd   freebsd   Running                           701          40m
+$ kubectl uncontained output primes-0 | grep -E 'resumed|step' | tail -3
+step 2115 on freebsd/unc-freebsd: 2564808 primes below 42300002, last 42300001
+step 2116 on freebsd/unc-freebsd: 2565960 primes below 42320002, last 42319993
+step 2117 on freebsd/unc-freebsd: 2567078 primes below 42340002, last 42339991
+$ kubectl get run primes-0 -o jsonpath='{range .status.history[-3:]}{.since}  {.os}/{.machine}  ({.reason}){"\n"}{end}'
+2026-12-03T21:32:35Z  freebsd/unc-freebsd  (moved from macbook)
+2026-12-03T21:38:47Z  darwin/macbook  (moved from unc-freebsd)
+2026-12-03T21:39:57Z  freebsd/unc-freebsd  (moved from macbook)
+

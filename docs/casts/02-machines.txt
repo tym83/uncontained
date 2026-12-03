@@ -1,0 +1,20 @@
+# Machines: VMs in the workshop cluster, a MacBook behind NAT, CI runners
+$ kubectl get machines -o wide
+NAME          OS        ARCH    READY   RTT-MS   VERSION                                                    HOSTNAME                  CAPABILITIES      AGE
+macbook       darwin    arm64   True    234      macOS 26.4.1 (25E253)                                      MacBook-Air-tym83.local   ["wasm","exec"]   38s
+unc-9front    plan9     amd64   True    6        Plan 9 2000                                                cirno                     ["wasm","exec"]   9m10s
+unc-freebsd   freebsd   amd64   True    5        FreeBSD 15.0-RELEASE-p14                                   vm-instance-unc-freebsd   ["wasm","exec"]   26m
+unc-linux     linux     amd64   True    3        Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   vm-instance-unc-linux     ["wasm","exec"]   26m
+unc-netbsd    netbsd    amd64   True    4        NetBSD 10.1                                                vm-instance-unc-netbsd    ["wasm","exec"]   12m
+unc-omnios    illumos   amd64   True    3        SunOS 5.11 omnios-r151060-513bc64de92                      vm-instance-unc-omnios    ["wasm","exec"]   25m
+unc-openbsd   openbsd   amd64   True    79       OpenBSD 8.0                                                vm-instance-unc-openbsd   ["wasm","exec"]   25m
+$ kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,VERSION:.status.osVersion,AGENT:.status.agentVersion,RTT-MS:.status.rttMilliseconds
+NAME          OS        VERSION                                                    AGENT        RTT-MS
+macbook       darwin    macOS 26.4.1 (25E253)                                      v0.1.0-dev   234
+unc-9front    plan9     Plan 9 2000                                                v0.1.0-dev   4
+unc-freebsd   freebsd   FreeBSD 15.0-RELEASE-p14                                   v0.1.0-dev   4
+unc-linux     linux     Debian GNU/Linux 13 (trixie), Linux 6.12.101+deb13-amd64   v0.1.0-dev   3
+unc-netbsd    netbsd    NetBSD 10.1                                                v0.1.0-dev   4
+unc-omnios    illumos   SunOS 5.11 omnios-r151060-513bc64de92                      v0.1.0-dev   3
+unc-openbsd   openbsd   OpenBSD 8.0                                                v0.1.0-dev   80
+

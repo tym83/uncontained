@@ -1,0 +1,58 @@
+$ kubectl apply -f examples/sleeper.yaml
+program.uncontained.dev/sleeper created
+$ kubectl get runs -l uncontained.dev/program=sleeper -o wide
+NAME                  PROGRAM   MACHINE       OS        PHASE     PID     EXIT   RESTARTS   CHECKPOINT   AGE
+sleeper-macbook       sleeper   macbook       darwin    Pending                                          4s
+sleeper-unc-9front    sleeper   unc-9front    plan9     Running   534                                    4s
+sleeper-unc-freebsd   sleeper   unc-freebsd   freebsd   Running   1534                                   4s
+sleeper-unc-linux     sleeper   unc-linux     linux     Running   1335                                   4s
+sleeper-unc-netbsd    sleeper   unc-netbsd    netbsd    Running   1204                                   4s
+sleeper-unc-omnios    sleeper   unc-omnios    illumos   Running   1311                                   4s
+sleeper-unc-openbsd   sleeper   unc-openbsd   openbsd   Running   22336                                  4s
+$ kubectl get runs -l uncontained.dev/program=sleeper -o wide
+NAME                  PROGRAM   MACHINE       OS        PHASE     PID     EXIT   RESTARTS   CHECKPOINT   AGE
+sleeper-macbook       sleeper   macbook       darwin    Running   8432                                   31s
+sleeper-unc-9front    sleeper   unc-9front    plan9     Running   534                                    31s
+sleeper-unc-freebsd   sleeper   unc-freebsd   freebsd   Running   1534                                   31s
+sleeper-unc-linux     sleeper   unc-linux     linux     Running   1335                                   31s
+sleeper-unc-netbsd    sleeper   unc-netbsd    netbsd    Running   1204                                   31s
+sleeper-unc-omnios    sleeper   unc-omnios    illumos   Running   1311                                   31s
+sleeper-unc-openbsd   sleeper   unc-openbsd   openbsd   Running   22336                                  31s
+$ kubectl get run -l uncontained.dev/program=sleeper -o jsonpath='{.items[0].metadata.ownerReferences}' | python3 -m json.tool
+[
+    {
+        "apiVersion": "uncontained.dev/v1alpha1",
+        "blockOwnerDeletion": true,
+        "controller": true,
+        "kind": "Program",
+        "name": "sleeper",
+        "uid": "ca52e65c-4ece-44cb-b39b-b6e7cd442c89"
+    }
+]
+$ kubectl delete program sleeper
+program.uncontained.dev "sleeper" deleted from default namespace
+$ kubectl get runs -l uncontained.dev/program=sleeper
+No resources found in default namespace.
+# are the processes gone? ask every machine
+$ kubectl apply -f examples/find-sleeper.yaml
+program.uncontained.dev/find-sleeper created
+$ sleep 30; kubectl get runs -l uncontained.dev/program=find-sleeper
+NAME                       PROGRAM        MACHINE       OS        PHASE       AGE
+find-sleeper-macbook       find-sleeper   macbook       darwin    Succeeded   34s
+find-sleeper-unc-9front    find-sleeper   unc-9front    plan9     Succeeded   34s
+find-sleeper-unc-freebsd   find-sleeper   unc-freebsd   freebsd   Succeeded   34s
+find-sleeper-unc-linux     find-sleeper   unc-linux     linux     Succeeded   34s
+find-sleeper-unc-netbsd    find-sleeper   unc-netbsd    netbsd    Succeeded   34s
+find-sleeper-unc-omnios    find-sleeper   unc-omnios    illumos   Succeeded   34s
+find-sleeper-unc-openbsd   find-sleeper   unc-openbsd   openbsd   Succeeded   34s
+$ for r in $(kubectl get runs -l uncontained.dev/program=find-sleeper -o name); do printf '%-26s ' ${r#run.uncontained.dev/}; kubectl uncontained output ${r#run.uncontained.dev/}; done
+find-sleeper-macbook       sleeper processes: 0
+find-sleeper-unc-9front    sleeper processes: 0
+find-sleeper-unc-freebsd   sleeper processes: 0
+find-sleeper-unc-linux     sleeper processes: 0
+find-sleeper-unc-netbsd    sleeper processes: 0
+find-sleeper-unc-omnios    sleeper processes: 0
+find-sleeper-unc-openbsd   sleeper processes: 0
+$ kubectl delete program find-sleeper
+program.uncontained.dev "find-sleeper" deleted from default namespace
+

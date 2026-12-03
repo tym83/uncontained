@@ -2,6 +2,7 @@ name: ci
 on:
   push: {branches: [main]}
   pull_request:
+  workflow_dispatch:
 permissions: {contents: read}
 jobs:
   build:
@@ -15,7 +16,7 @@ jobs:
     - name: build
       run: |
         mkdir -p out
-        go build -o out/ ./cmd/...
+        hack/build.sh out
     - name: integration
       run: hack/integration.sh out
     - uses: actions/upload-artifact@v4
@@ -54,6 +55,8 @@ jobs:
       with: {name: "${{ steps.b.outputs.out }}", path: "${{ steps.b.outputs.out }}"}
 
   apiserver-cross:
+    # Slow (a full Kubernetes build per target) and informative only.
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

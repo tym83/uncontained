@@ -33,6 +33,7 @@ func main() {
 		stateDir   = flag.String("state-dir", "", "directory for the wasm cache and run state")
 		statusFile = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
 		noExec     = flag.Bool("disable-exec", false, "do not offer the exec capability")
+		resync     = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
 		version    = flag.Bool("version", false, "print the version and exit")
 	)
 	flag.Parse()
@@ -73,7 +74,7 @@ func main() {
 	}
 	a := agent.New(c, agent.Options{
 		Name: *name, Labels: extra, Heartbeat: *heartbeat, LeaseDuration: *lease,
-		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec,
+		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, Resync: *resync,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

@@ -1,0 +1,13 @@
+# A long-running process on every machine, to show garbage collection.
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: sleeper
+spec:
+  restartPolicy: Never
+  variants:
+  - os: windows
+    command: [powershell, -Command, "Start-Sleep -Seconds 3601"]
+  - os: plan9
+    command: [/bin/sleep, "3601"]
+  - command: [sleep, "3601"]

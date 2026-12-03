@@ -1,0 +1,60 @@
+$ cat examples/hello.yaml
+# One Program, every OS: each machine prints what it is.
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: hello
+spec:
+  restartPolicy: Never
+  variants:
+  - os: windows
+    command: [cmd, /c, "ver & echo hello from %COMPUTERNAME%"]
+  - os: plan9
+    command: [/bin/rc, -c, 'echo `{cat /dev/sysname} `{cat /dev/osversion} `{cat /env/cputype}; echo hello from Plan 9']
+  - os: android
+    command: [/system/bin/sh, -c, 'uname -a; echo "hello from $(getprop ro.product.model), Android $(getprop ro.build.version.release)"']
+  - os: darwin
+    command: [/bin/sh, -c, 'uname -a; echo "hello from $(sw_vers -productName) $(sw_vers -productVersion)"']
+  - command: [/bin/sh, -c, 'uname -a; echo "hello from $(uname -s)"']
+$ kubectl apply -f examples/hello.yaml
+program.uncontained.dev/hello created
+$ kubectl get runs -l uncontained.dev/program=hello -o wide
+NAME                PROGRAM   MACHINE       OS        PHASE       PID     EXIT   RESTARTS   CHECKPOINT   AGE
+hello-macbook       hello     macbook       darwin    Pending                                            3s
+hello-unc-9front    hello     unc-9front    plan9     Succeeded   511     0                              3s
+hello-unc-freebsd   hello     unc-freebsd   freebsd   Succeeded   1490    0                              3s
+hello-unc-linux     hello     unc-linux     linux     Succeeded   1296    0                              3s
+hello-unc-netbsd    hello     unc-netbsd    netbsd    Succeeded   2783    0                              3s
+hello-unc-omnios    hello     unc-omnios    illumos   Succeeded   1286    0                              3s
+hello-unc-openbsd   hello     unc-openbsd   openbsd   Succeeded   22101   0                              3s
+$ kubectl get runs -l uncontained.dev/program=hello -o wide
+NAME                PROGRAM   MACHINE       OS        PHASE       PID     EXIT   RESTARTS   CHECKPOINT   AGE
+hello-macbook       hello     macbook       darwin    Succeeded   94540   0                              17s
+hello-unc-9front    hello     unc-9front    plan9     Succeeded   511     0                              17s
+hello-unc-freebsd   hello     unc-freebsd   freebsd   Succeeded   1490    0                              17s
+hello-unc-linux     hello     unc-linux     linux     Succeeded   1296    0                              17s
+hello-unc-netbsd    hello     unc-netbsd    netbsd    Succeeded   2783    0                              17s
+hello-unc-omnios    hello     unc-omnios    illumos   Succeeded   1286    0                              17s
+hello-unc-openbsd   hello     unc-openbsd   openbsd   Succeeded   22101   0                              17s
+$ kubectl uncontained output hello-macbook
+Darwin MacBook-Air-tym83.local 25.4.0 Darwin Kernel Version 25.4.0: Thu Mar 19 19:31:09 PDT 2026; root:xnu-12377.101.15~1/RELEASE_ARM64_T8132 arm64
+hello from macOS 26.4.1
+$ kubectl uncontained output hello-unc-9front
+cirno 2000 amd64
+hello from Plan 9
+$ kubectl uncontained output hello-unc-freebsd
+FreeBSD vm-instance-unc-freebsd 15.0-RELEASE-p14 FreeBSD 15.0-RELEASE-p14 releng/15.0-n281126-2b7df8c16dc7 GENERIC amd64
+hello from FreeBSD
+$ kubectl uncontained output hello-unc-linux
+Linux vm-instance-unc-linux 6.12.101+deb13-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.101-1 (2026-08-05) x86_64 GNU/Linux
+hello from Linux
+$ kubectl uncontained output hello-unc-netbsd
+NetBSD vm-instance-unc-netbsd 10.1 NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024  mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/amd64/compile/GENERIC amd64
+hello from NetBSD
+$ kubectl uncontained output hello-unc-omnios
+SunOS vm-instance-unc-omnios 5.11 omnios-r151060-513bc64de92 i86pc i386 i86pc
+hello from SunOS
+$ kubectl uncontained output hello-unc-openbsd
+OpenBSD vm-instance-unc-openbsd 8.0 GENERIC.MP#84 amd64
+hello from OpenBSD
+

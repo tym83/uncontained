@@ -52,6 +52,16 @@ type Controller struct {
 
 	machines, programs, runs cache.GenericLister
 	kick                     chan struct{}
+
+	// seen records when this controller saw each Lease's renewTime change,
+	// on its own clock: a machine's clock may be off (a phone, a Plan 9 VM
+	// without time sync), so its timestamps are not compared with ours.
+	seen map[string]observation
+}
+
+type observation struct {
+	renew string
+	at    time.Time
 }
 
 // Run starts the controller and blocks until ctx is done.
@@ -67,7 +77,7 @@ func Run(ctx context.Context, cfg *rest.Config, o Options) error {
 	if err != nil {
 		return err
 	}
-	c := &Controller{o: o, dyn: dyn, kc: kc, kick: make(chan struct{}, 1)}
+	c := &Controller{o: o, dyn: dyn, kc: kc, kick: make(chan struct{}, 1), seen: map[string]observation{}}
 	f := dynamicinformer.NewDynamicSharedInformerFactory(dyn, 10*time.Minute)
 	h := cache.ResourceEventHandlerFuncs{
 		AddFunc:    func(any) { c.trigger() },
@@ -208,21 +218,26 @@ func (c *Controller) checkHeartbeats(ctx context.Context, machines []*api.Machin
 		byName[leases.Items[i].Name] = &leases.Items[i]
 	}
 	for _, m := range machines {
-		if !ready(m) {
-			continue
-		}
 		l := byName[m.Name]
-		var age time.Duration
 		limit := 40*time.Second + c.o.Grace
-		switch {
-		case l == nil || l.Spec.RenewTime == nil:
-			age = time.Since(parseTime(m.Status.LastHeartbeat))
-		default:
-			age = time.Since(l.Spec.RenewTime.Time)
+		renew := ""
+		if l != nil && l.Spec.RenewTime != nil {
+			renew = l.Spec.RenewTime.Format(time.RFC3339Nano)
 			if l.Spec.LeaseDurationSeconds != nil {
 				limit = time.Duration(*l.Spec.LeaseDurationSeconds)*time.Second + c.o.Grace
 			}
+		} else {
+			renew = m.Status.LastHeartbeat
 		}
+		o, ok := c.seen[m.Name]
+		if !ok || o.renew != renew {
+			o = observation{renew: renew, at: time.Now()}
+			c.seen[m.Name] = o
+		}
+		if !ready(m) {
+			continue
+		}
+		age := time.Since(o.at)
 		if age <= limit {
 			continue
 		}

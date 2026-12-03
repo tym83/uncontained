@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -30,12 +31,21 @@ type Client struct {
 	Watch *http.Client
 	// UserAgent is sent with every request.
 	UserAgent string
+	// TokenFile, when set, is read again every TokenReload so that a
+	// short-lived token (a projected ServiceAccount token, a CI OIDC
+	// token) can be replaced on disk while the agent runs.
+	TokenFile   string
+	TokenReload time.Duration
+
+	tokMu   sync.Mutex
+	tokRead time.Time
 }
 
 // Config describes how to reach the API server.
 type Config struct {
 	Server             string
 	Token              string
+	TokenFile          string
 	CAData             []byte
 	InsecureSkipVerify bool
 }
@@ -60,10 +70,13 @@ func New(c Config) (*Client, error) {
 		ForceAttemptHTTP2:   true,
 	}
 	return &Client{
-		Server: strings.TrimRight(c.Server, "/"),
-		Token:  c.Token,
-		HTTP:   &http.Client{Transport: transport, Timeout: 30 * time.Second},
-		Watch:  &http.Client{Transport: transport},
+		Server:      strings.TrimRight(c.Server, "/"),
+		Token:       c.Token,
+		HTTP:        &http.Client{Transport: transport, Timeout: 30 * time.Second},
+		Watch:       &http.Client{Transport: transport},
+		TokenFile:   c.TokenFile,
+		TokenReload: 30 * time.Second,
+		tokRead:     time.Now(),
 	}, nil
 }
 
@@ -72,6 +85,7 @@ func New(c Config) (*Client, error) {
 func LoadConfig(server, token, tokenFile, caFile string, insecure bool) (Config, error) {
 	c := Config{Server: server, Token: strings.TrimSpace(token), InsecureSkipVerify: insecure}
 	if c.Token == "" && tokenFile != "" {
+		c.TokenFile = tokenFile
 		b, err := os.ReadFile(tokenFile)
 		if err != nil {
 			return c, err
@@ -161,9 +175,21 @@ func (c *Client) Do(ctx context.Context, method, path, contentType string, body,
 	return nil
 }
 
+func (c *Client) token() string {
+	c.tokMu.Lock()
+	defer c.tokMu.Unlock()
+	if c.TokenFile != "" && time.Since(c.tokRead) > c.TokenReload {
+		c.tokRead = time.Now()
+		if b, err := os.ReadFile(c.TokenFile); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			c.Token = strings.TrimSpace(string(b))
+		}
+	}
+	return c.Token
+}
+
 func (c *Client) header(req *http.Request) {
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+	if t := c.token(); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.UserAgent != "" {

@@ -61,6 +61,7 @@ func main() {
 	showQR := fs.Bool("qr", false, "also print the join link as a QR code")
 	tokenOnly := fs.Bool("token-only", false, "print only the token")
 	expiration := fs.Duration("expiration", 365*24*time.Hour, "token lifetime")
+	bindUser := fs.String("bind-user", "", "also grant the machine's rules to this user (e.g. an OIDC identity of a CI job)")
 	_ = fs.Parse(os.Args[3:])
 
 	rules := clientcmd.NewDefaultClientConfigLoadingRules()
@@ -76,7 +77,7 @@ func main() {
 
 	switch cmd {
 	case "join":
-		tok, err := joinMachine(ctx, kc, dyn, name, *expiration)
+		tok, err := joinMachine(ctx, kc, dyn, name, *expiration, *bindUser)
 		check(err)
 		if *tokenOnly {
 			fmt.Println(tok)
@@ -121,7 +122,7 @@ func main() {
 
 // joinMachine creates the machine's ServiceAccount, its Machine and Lease,
 // rules that let it change only those two, and returns a token for it.
-func joinMachine(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface, name string, exp time.Duration) (string, error) {
+func joinMachine(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Interface, name string, exp time.Duration, user string) (string, error) {
 	sa := "machine-" + name
 	ns := api.SystemNamespace
 	ignore := func(err error) error {
@@ -142,6 +143,16 @@ func joinMachine(ctx context.Context, kc kubernetes.Interface, dyn dynamic.Inter
 	}
 	role := "uncontained:machine:" + name
 	subj := []rbacv1.Subject{{Kind: "ServiceAccount", Name: sa, Namespace: ns}}
+	if user != "" {
+		subj = append(subj, rbacv1.Subject{APIGroup: "rbac.authorization.k8s.io", Kind: "User", Name: user})
+		// Shared rules for every agent, which ServiceAccounts get by group.
+		b := &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "uncontained:agent:" + strings.ReplaceAll(user, "/", "-")},
+			Subjects: []rbacv1.Subject{{APIGroup: "rbac.authorization.k8s.io", Kind: "User", Name: user}},
+			RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: "uncontained:agent"}}
+		if _, err := kc.RbacV1().ClusterRoleBindings().Create(ctx, b, metav1.CreateOptions{}); ignore(err) != nil {
+			return "", err
+		}
+	}
 	cr := &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: role}, Rules: []rbacv1.PolicyRule{
 		{APIGroups: []string{api.Group}, Resources: []string{"machines", "machines/status"}, ResourceNames: []string{name}, Verbs: []string{"get", "update", "patch"}},
 	}}
