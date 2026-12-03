@@ -1,0 +1,72 @@
+
+# Machines and Programs of the core: a process on this host, not a container
+$ kubectl get machines
+NAME            OS      ARCH    READY   RTT-MS   AGE
+runnervmdxvd2   linux   amd64   True    2        2m46s
+$ kubectl get programs,runs -A
+NAMESPACE   NAME                             REPLICAS   RUNS   RUNNING   FINISHED   AGE
+default     program.uncontained.dev/ticker              1      1                    2m46s
+
+NAMESPACE   NAME                                       PROGRAM   MACHINE         OS      PHASE     AGE
+default     run.uncontained.dev/ticker-runnervmdxvd2   ticker    runnervmdxvd2   linux   Running   2m46s
+$ kubectl uncontained output ticker-runnervmdxvd2 2>/dev/null | tail -3 || kubectl get run ticker-runnervmdxvd2 -o jsonpath='{.status.output}'
+tick 32 on Linux runnervmdxvd2 22:25:45
+tick 33 on Linux runnervmdxvd2 22:25:50
+tick 34 on Linux runnervmdxvd2 22:25:55
+
+# Remove the container module
+$ ./stand.sh remove 2>&1 | grep -v '^$'
+=== remove the module: unregister, then stop its processes
+resourcedelegation.uncontained.dev "containers" deleted
+apiservice.apiregistration.k8s.io "v1.apps" deleted
+apiservice.apiregistration.k8s.io "v2.autoscaling" deleted
+apiservice.apiregistration.k8s.io "v1.autoscaling" deleted
+apiservice.apiregistration.k8s.io "v1.batch" deleted
+apiservice.apiregistration.k8s.io "v1.networking.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.policy" deleted
+apiservice.apiregistration.k8s.io "v1.storage.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.scheduling.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.node.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.discovery.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.resource.k8s.io" deleted
+apiservice.apiregistration.k8s.io "v1.storagemigration.k8s.io" deleted
+$ kubectl api-resources --api-group=''
+NAME              SHORTNAMES   APIVERSION   NAMESPACED   KIND
+configmaps        cm           v1           true         ConfigMap
+events            ev           v1           true         Event
+namespaces        ns           v1           false        Namespace
+resourcequotas    quota        v1           true         ResourceQuota
+secrets                        v1           true         Secret
+serviceaccounts   sa           v1           true         ServiceAccount
+$ kubectl get pods 2>&1 | head -3
+error: the server doesn't have a resource type "pods"
+$ kubectl get apiservices
+NAME                              SERVICE   AVAILABLE   AGE
+v1.                               Local     True        4m14s
+v1.admissionregistration.k8s.io   Local     True        4m14s
+v1.apiextensions.k8s.io           Local     True        4m14s
+v1.authentication.k8s.io          Local     True        4m14s
+v1.authorization.k8s.io           Local     True        4m14s
+v1.certificates.k8s.io            Local     True        4m14s
+v1.coordination.k8s.io            Local     True        4m14s
+v1.events.k8s.io                  Local     True        4m14s
+v1.flowcontrol.apiserver.k8s.io   Local     True        4m14s
+v1.rbac.authorization.k8s.io      Local     True        4m14s
+v1alpha1.uncontained.dev          Local     True        4m14s
+$ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
+unc-agent.service running
+unc-core.service running
+unc-mod-scheduler.service failed
+$ procs
+    PID   RSS COMMAND
+   3417 573968 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.1.0.26 --advertis
+   3595 15108 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVV2pjcERNTHBX
+
+# The core and its Programs keep running
+$ kubectl get runs -A
+NAMESPACE   NAME                   PROGRAM   MACHINE         OS      PHASE     AGE
+default     ticker-runnervmdxvd2   ticker    runnervmdxvd2   linux   Running   4m6s
+$ kubectl uncontained output ticker-runnervmdxvd2 2>/dev/null | tail -3 || kubectl get run ticker-runnervmdxvd2 -o jsonpath='{.status.output}'
+tick 48 on Linux runnervmdxvd2 22:27:05
+tick 49 on Linux runnervmdxvd2 22:27:10
+tick 50 on Linux runnervmdxvd2 22:27:15
