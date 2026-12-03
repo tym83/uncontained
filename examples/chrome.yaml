@@ -1,0 +1,17 @@
+# Google Chrome as a Program: placed on machines that report
+# app:google-chrome, with its open tabs saved every 10 seconds and opened
+# again on the next machine (kubectl uncontained move chrome-0 --to ...).
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: chrome
+spec:
+  replicas: 1
+  restartPolicy: Always
+  app:
+    name: google-chrome
+    minMajor: 120
+    args: [https://cozystack.io, https://kubernetes.io/docs/concepts/architecture/]
+  state:
+    adapter: chrome-cdp
+    intervalSeconds: 10
