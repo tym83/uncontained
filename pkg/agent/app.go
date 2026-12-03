@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -118,14 +119,22 @@ func (appDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, res
 		"--remote-allow-origins=http://127.0.0.1",
 		"--no-first-run", "--no-default-browser-check", "--disable-session-crashed-bubble",
 	}
-	args = append(args, spec.App.Args...)
-	for _, t := range tabs.Tabs {
-		if u, err := url.Parse(t.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			args = append(args, t.URL)
+	// Flags go on the command line; pages are opened over the DevTools
+	// protocol, which also works for headless Chrome.
+	var pages []string
+	for _, a := range spec.App.Args {
+		if strings.HasPrefix(a, "-") {
+			args = append(args, a)
+		} else {
+			pages = append(pages, a)
 		}
 	}
 	if len(tabs.Tabs) > 0 {
-		fmt.Fprintf(s.out, "restoring %d tabs saved on %s\n", len(tabs.Tabs), tabs.Machine)
+		pages = pages[:0]
+		for _, t := range tabs.Tabs {
+			pages = append(pages, t.URL)
+		}
+		fmt.Fprintf(s.out, "restoring %d tabs saved on %s (%s)\n", len(tabs.Tabs), tabs.Machine, tabs.OS)
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Stdout, cmd.Stderr = s.out, s.out
@@ -133,7 +142,40 @@ func (appDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, res
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &chromeProcess{execProcess: execProcess{cmd: cmd}, profile: profile, machine: s.a.o.Name, os: s.a.info.OS}, nil
+	p := &chromeProcess{execProcess: execProcess{cmd: cmd}, profile: profile, machine: s.a.o.Name, os: s.a.info.OS}
+	go p.open(pages, s.out)
+	return p, nil
+}
+
+// open waits for the DevTools port and opens the pages in new tabs.
+func (p *chromeProcess) open(pages []string, out io.Writer) {
+	var port string
+	for i := 0; i < 60 && port == ""; i++ {
+		if raw, err := os.ReadFile(filepath.Join(p.profile, "DevToolsActivePort")); err == nil {
+			port = strings.TrimSpace(strings.SplitN(string(raw), "\n", 2)[0])
+		} else {
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
+	if port == "" {
+		fmt.Fprintln(out, "chrome: DevTools port did not appear")
+		return
+	}
+	c := http.Client{Timeout: 10 * time.Second}
+	for _, pg := range pages {
+		u, err := url.Parse(pg)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			continue
+		}
+		req, _ := http.NewRequest(http.MethodPut, "http://127.0.0.1:"+port+"/json/new?"+pg, nil)
+		resp, err := c.Do(req)
+		if err != nil {
+			fmt.Fprintf(out, "chrome: open %s: %v\n", pg, err)
+			continue
+		}
+		resp.Body.Close()
+		fmt.Fprintf(out, "opened %s\n", pg)
+	}
 }
 
 type chromeTab struct {
@@ -187,7 +229,7 @@ func (p *chromeProcess) snapshot() ([]byte, error) {
 	}
 	st := chromeState{Machine: p.machine, OS: p.os, Tabs: []chromeTab{}}
 	for _, t := range targets {
-		if t.Type == "page" && !strings.HasPrefix(t.URL, "chrome") && !strings.HasPrefix(t.URL, "devtools") {
+		if t.Type == "page" && (strings.HasPrefix(t.URL, "http://") || strings.HasPrefix(t.URL, "https://")) {
 			st.Tabs = append(st.Tabs, chromeTab{Title: t.Title, URL: t.URL})
 		}
 	}
