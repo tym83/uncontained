@@ -389,4 +389,9 @@ status() {
   systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $3, $4}'
 }
 
-for step in "$@"; do "$step"; done
+while [ $# -gt 0 ]; do
+  step=$1; shift
+  # nodecert takes the rest of the arguments as node names.
+  if [ "$step" = nodecert ]; then nodecert "$@"; break; fi
+  "$step"
+done
