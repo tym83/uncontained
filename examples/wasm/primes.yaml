@@ -1,0 +1,15 @@
+# A wasm job that moves between machines with its state. Create the module's
+# ConfigMap first:
+#   kubectl create configmap primes-wasm --from-file=primes.wasm
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: primes
+spec:
+  replicas: 1
+  restartPolicy: Always
+  wasm:
+    configMap: {name: primes-wasm, key: primes.wasm}
+  state:
+    adapter: wasm-file
+    intervalSeconds: 3
