@@ -78,7 +78,9 @@ jobs:
     - name: starts and serves the API
       run: |
         docker run -d --name cp -p 6443:6443 uncontained-apiserver:ci
-        for i in $(seq 60); do curl -sk https://127.0.0.1:6443/readyz && break; sleep 2; done; echo
-        docker exec cp /usr/local/bin/kubectl-uncontained 2>&1 | head -3 || true
-        docker logs cp 2>&1 | tail -5
-        curl -skf https://127.0.0.1:6443/readyz
+        for i in $(seq 60); do docker cp cp:/data/pki/tokens.csv . 2>/dev/null && break; sleep 2; done
+        tok=$(head -1 tokens.csv | cut -d, -f1)
+        for i in $(seq 60); do curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/readyz && break; sleep 2; done; echo
+        for i in $(seq 30); do curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/apis/uncontained.dev/v1alpha1 && break; sleep 2; done
+        docker logs cp 2>&1 | tail -3
+        curl -skf -H "Authorization: Bearer $tok" https://127.0.0.1:6443/apis/uncontained.dev/v1alpha1 >/dev/null
