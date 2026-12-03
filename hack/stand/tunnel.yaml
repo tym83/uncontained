@@ -1,0 +1,16 @@
+# Public TLS endpoint for the control plane: a Cloudflare quick tunnel to
+# unc-cp:6443. Agents behind NAT (the Mac, a phone, CI runners) connect to
+# the https://*.trycloudflare.com URL printed in the pod's log.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unc-tunnel
+  labels: {app: unc-tunnel}
+spec:
+  containers:
+  - name: cloudflared
+    image: cloudflare/cloudflared:2025.11.1
+    args: [tunnel, --no-autoupdate, --url, "https://unc-cp:6443", --no-tls-verify]
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: "1", memory: 256Mi}
