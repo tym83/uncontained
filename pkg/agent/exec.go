@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
@@ -22,7 +23,13 @@ type execProcess struct {
 func startExec(spec api.RunSpec, out io.Writer) (process, error) {
 	argv := append(append([]string{}, spec.Command...), spec.Args...)
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = os.Environ()
+	for _, e := range os.Environ() {
+		// Plan 9 keeps rc functions in the environment as fn#name; handed
+		// back to a new rc they are parsed again and fail.
+		if !strings.HasPrefix(e, "fn#") {
+			cmd.Env = append(cmd.Env, e)
+		}
+	}
 	for _, e := range spec.Env {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
 	}

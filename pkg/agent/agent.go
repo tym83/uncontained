@@ -38,7 +38,11 @@ type Options struct {
 	StatusFile string
 	// DisableExec turns the exec capability off (e.g. in a browser).
 	DisableExec bool
-	Logf        func(format string, args ...any)
+	// Resync lists the machine's Runs again this often, besides the watch:
+	// some proxies in front of the API (a tunnel, a mobile carrier) buffer
+	// a streamed watch response, so its events arrive late or not at all.
+	Resync time.Duration
+	Logf   func(format string, args ...any)
 }
 
 // Agent is one machine's agent.
@@ -60,6 +64,9 @@ func New(c *kube.Client, o Options) *Agent {
 	}
 	if o.LeaseDuration == 0 {
 		o.LeaseDuration = 40 * time.Second
+	}
+	if o.Resync == 0 {
+		o.Resync = 20 * time.Second
 	}
 	if o.Logf == nil {
 		o.Logf = log.Printf
@@ -103,6 +110,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.o.Logf("machine %s registered: %s/%s %s, capabilities %v", a.o.Name, a.info.OS, a.info.Arch, a.info.OSVersion, a.Capabilities())
 	go a.heartbeatLoop(ctx)
+	go a.resyncLoop(ctx)
 	a.watchRuns(ctx)
 	a.stopAll()
 	return ctx.Err()
@@ -257,7 +265,7 @@ func (a *Agent) writeStatusFile() {
 // watchRuns lists and watches the Runs labelled with this machine, across
 // namespaces, resuming from the last resourceVersion after a broken link.
 func (a *Agent) watchRuns(ctx context.Context) {
-	path := "/apis/uncontained.dev/v1alpha1/runs?labelSelector=" + url.QueryEscape(api.LabelMachine+"="+a.o.Name)
+	path := a.runsPath()
 	b := kube.Backoff{Min: time.Second, Max: 30 * time.Second}
 	rv := ""
 	for ctx.Err() == nil {
@@ -297,14 +305,33 @@ func (a *Agent) watchRuns(ctx context.Context) {
 	}
 }
 
+func (a *Agent) runsPath() string {
+	return "/apis/uncontained.dev/v1alpha1/runs?labelSelector=" + url.QueryEscape(api.LabelMachine+"="+a.o.Name)
+}
+
+func (a *Agent) resyncLoop(ctx context.Context) {
+	t := time.NewTicker(a.o.Resync)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			var list api.RunList
+			if err := a.c.Get(ctx, a.runsPath(), &list); err == nil {
+				a.sync(ctx, list.Items)
+			}
+		}
+	}
+}
+
 func key(r api.Run) string { return r.Namespace + "/" + r.Name }
 
-// sync reconciles a full list: start what is new, release what is gone.
+// sync reconciles a full list: release what is gone, then start what is new.
 func (a *Agent) sync(ctx context.Context, runs []api.Run) {
 	seen := map[string]bool{}
 	for _, r := range runs {
 		seen[key(r)] = true
-		a.observe(ctx, r)
 	}
 	a.mu.Lock()
 	var gone []*supervisor
@@ -316,6 +343,9 @@ func (a *Agent) sync(ctx context.Context, runs []api.Run) {
 	a.mu.Unlock()
 	for _, sv := range gone {
 		a.release(ctx, sv.run)
+	}
+	for _, r := range runs {
+		a.observe(ctx, r)
 	}
 }
 

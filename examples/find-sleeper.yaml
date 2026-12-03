@@ -1,0 +1,13 @@
+# Counts sleeper processes on every machine.
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata:
+  name: find-sleeper
+spec:
+  restartPolicy: Never
+  variants:
+  - os: windows
+    command: [powershell, -Command, "\"sleeper processes: $(@(Get-CimInstance Win32_Process | ? CommandLine -like '*Start-Sleep -Seconds 3601*' | ? Name -eq 'powershell.exe').Count)\""]
+  - os: plan9
+    command: [/bin/rc, -c, 'echo sleeper processes: `{ps -a | grep -c ''slee[p] 3601''}']
+  - command: [/bin/sh, -c, 'echo "sleeper processes: $( (ps -ef 2>/dev/null || ps ax) | grep "[s]leep 3601" | wc -l | tr -d " ")"']
