@@ -64,9 +64,26 @@ func (g moduleGetter) get(ctx context.Context, resource, path string, into any) 
 	}
 	u := *b.base
 	u.Path = path
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	req.Header.Set("Accept", "application/json")
-	resp, err := b.client("system:apiserver", []string{"system:masters", "system:authenticated"}, 5*time.Second).Do(req)
+	// A failed lookup rejects the token, so a slow or briefly unreachable
+	// module gets two more chances before the request is refused.
+	var resp *http.Response
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		req.Header.Set("Accept", "application/json")
+		resp, err = b.client("system:apiserver", []string{"system:masters", "system:authenticated"}, 10*time.Second).Do(req)
+		if err == nil && resp.StatusCode < 500 {
+			break
+		}
+		if err == nil {
+			resp.Body.Close()
+			err = fmt.Errorf("container module: GET %s: %s", path, resp.Status)
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		time.Sleep(time.Duration(attempt+1) * 200 * time.Millisecond)
+	}
 	if err != nil {
 		return err
 	}

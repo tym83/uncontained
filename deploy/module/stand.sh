@@ -35,6 +35,7 @@ NODE_CIDR=${NODE_CIDR:-10.120.0.0/24}
 CORE_IP=${CORE_IP:-$IP}
 PEERS=${PEERS:-}
 DNS_IP=10.112.0.10
+ISSUER=${ISSUER:-https://kubernetes.default.svc.cluster.local}
 MOD_IP=127.0.0.2
 MOD_HOST=unc-mod-api.kube-system.svc
 export PATH=$S/bin:$BIN:$PATH
@@ -192,7 +193,8 @@ core() {
     --tls-san "$IP,10.112.0.1,kubernetes,kubernetes.default,kubernetes.default.svc,kubernetes.default.svc.cluster.local" \
     --client-ca-file $S/core/ca.crt \
     --proxy-client-cert-file $S/pki/front-proxy-client.crt --proxy-client-key-file $S/pki/front-proxy-client.key \
-    --service-account-max-token-expiration=8760h
+    --service-account-max-token-expiration=8760h \
+    --service-account-issuer $ISSUER
   for _ in $(seq 1 60); do [ -f $S/core/admin.kubeconfig ] && break; sleep 1; done
   sed "s#https://127.0.0.1:[0-9]*#https://$IP:6443#" $S/core/admin.kubeconfig > $S/admin.kubeconfig
   for _ in $(seq 1 120); do kubectl get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done
@@ -228,7 +230,7 @@ module() {
     --authorization-mode Webhook --authorization-webhook-config-file $S/pki/authz-webhook.kubeconfig \
     --authorization-webhook-version v1 --authorization-webhook-cache-authorized-ttl 10s \
     --authorization-webhook-cache-unauthorized-ttl 1s \
-    --service-account-issuer https://uncontained.local \
+    --service-account-issuer $ISSUER \
     --service-account-key-file $S/core/sa.pub --service-account-signing-key-file $S/core/sa.key \
     --service-cluster-ip-range $SVC_CIDR --allow-privileged=true \
     --kubelet-client-certificate $S/pki/mod-kubelet-client.crt --kubelet-client-key $S/pki/mod-kubelet-client.key \
@@ -366,6 +368,30 @@ EOF
   kubectl get nodes -o wide
 }
 
+# svcnet: Services and cluster DNS for a control-plane host that runs no
+# node. The core and the module call admission and conversion webhooks and
+# aggregated APIs by their Service (<name>.<namespace>.svc); here that name
+# resolves through CoreDNS and the ClusterIP through kube-proxy.
+svcnet() {
+  log "svcnet: kube-proxy and cluster DNS for the control plane host"
+  modprobe br_netfilter || true
+  sysctl -qw net.ipv4.ip_forward=1
+  mkdir -p /etc/unc
+  cat > /etc/unc/proxy.yaml <<EOF
+apiVersion: kubeproxy.config.k8s.io/v1alpha1
+kind: KubeProxyConfiguration
+clientConnection: {kubeconfig: $S/pki/proxy.kubeconfig}
+mode: iptables
+clusterCIDR: $POD_CIDR
+EOF
+  unit unc-mod-proxy kube-proxy --config /etc/unc/proxy.yaml --hostname-override $(hostname)
+  if [ ! -f /etc/resolv.conf.unc ]; then
+    cp -L /etc/resolv.conf /etc/resolv.conf.unc
+    { echo "nameserver $DNS_IP"; echo "search cluster.local"; grep -v '^search' /etc/resolv.conf.unc; } > /etc/resolv.conf.new
+    rm -f /etc/resolv.conf && mv /etc/resolv.conf.new /etc/resolv.conf
+  fi
+}
+
 addons() {
   log "addons: CoreDNS"
   kubectl apply -f $HERE/manifests/coredns.yaml
@@ -376,6 +402,7 @@ addons() {
 remove() {
   log "remove the module: unregister, then stop its processes"
   kubectl delete -f $S/module-registration.yaml --ignore-not-found
+  if [ -f /etc/resolv.conf.unc ]; then mv /etc/resolv.conf.unc /etc/resolv.conf; fi
   for u in unc-mod-proxy unc-mod-kubelet unc-mod-scheduler unc-mod-kcm unc-mod-mirror unc-mod-apiserver unc-mod-etcd; do
     systemctl stop $u 2>/dev/null || true
   done

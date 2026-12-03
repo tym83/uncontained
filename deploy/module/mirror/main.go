@@ -1,4 +1,6 @@
-// unc-module-mirror copies namespaces and service accounts from the core
+// unc-module-mirror copies namespaces and service accounts (and, in
+// generic.go, admission webhooks, admission policies and resource quotas)
+// from the core
 // into the container module, so that the module's stock kube-apiserver
 // admits pods (NamespaceLifecycle, ServiceAccount and PodSecurity admission
 // read them from its own storage) while their lifecycle stays owned by the
@@ -18,8 +20,10 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/klog/v2"
@@ -35,8 +39,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	core := mustClient(*coreKC)
-	mod := mustClient(*modKC)
+	coreCfg, modCfg := mustConfig(*coreKC), mustConfig(*modKC)
+	core := kubernetes.NewForConfigOrDie(coreCfg)
+	mod := kubernetes.NewForConfigOrDie(modCfg)
 	f := informers.NewSharedInformerFactory(core, 10*time.Minute)
 	m := &mirror{mod: mod}
 
@@ -70,6 +75,9 @@ func main() {
 	f.Start(ctx.Done())
 	cache.WaitForCacheSync(ctx.Done(), nsInf.HasSynced, saInf.HasSynced)
 	klog.InfoS("mirroring namespaces and service accounts from the core into the module")
+	synced := startGeneric(ctx, dynamic.NewForConfigOrDie(coreCfg), dynamic.NewForConfigOrDie(modCfg),
+		core.Discovery(), mod.Discovery())
+	cache.WaitForCacheSync(ctx.Done(), synced...)
 	// Namespaces that exist only in the module (deleted in the core while
 	// the mirror was down) are deleted too, except the module's own system
 	// namespaces.
@@ -95,13 +103,13 @@ func main() {
 
 type mirror struct{ mod kubernetes.Interface }
 
-func mustClient(path string) kubernetes.Interface {
+func mustConfig(path string) *rest.Config {
 	cfg, err := clientcmd.BuildConfigFromFlags("", path)
 	if err != nil {
 		klog.Fatal(err)
 	}
 	cfg.QPS, cfg.Burst = 50, 100
-	return kubernetes.NewForConfigOrDie(cfg)
+	return cfg
 }
 
 func logErr(err error, what, name string) {

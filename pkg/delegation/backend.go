@@ -101,7 +101,10 @@ func (b *backend) proxy(w http.ResponseWriter, r *http.Request) {
 		// The upgrade path dials directly and does not use rt.
 		transport.SetAuthProxyHeaders(newReq, user.GetName(), user.GetUID(), user.GetGroups(), user.GetExtra())
 	}
-	h := proxy.NewUpgradeAwareHandler(&loc, rt, true, upgrade, &responder{w: w})
+	// No rewriting transport: the module rewrites links and redirects of
+	// pod and service proxies for the path the client used; rewriting
+	// them again here would put the module's address into them.
+	h := proxy.NewUpgradeAwareHandler(&loc, rt, false, upgrade, &responder{w: w})
 	utilflowcontrol.RequestDelegated(r.Context())
 	h.ServeHTTP(w, newReq)
 }
