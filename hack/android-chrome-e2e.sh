@@ -104,6 +104,7 @@ adb pull /sdcard/chrome.mp4 "$E/10b-chrome-android.mp4" || true
 adb logcat -d -s uncontained-agent:V uncontained:V > "$E/agent.log" || true
 kubectl get run chrome-0 -o yaml > "$E/run.yaml"
 adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi' > "$E/adbwifi.log" || true
+adb logcat -d -b crash > "$E/crash.log" || true
 
 # Checks: the tabs went to the phone and came back, plus the one opened
 # there, without duplicates, and they no longer stay open on the phone.

@@ -50,13 +50,16 @@ func appCommand(verb, arg string) {
 // errNoChrome means adbd is reachable but Chrome's socket is not there.
 var errNoChrome = errors.New("Chrome is not running")
 
-var adbKey struct {
+// adbConn is the agent's one connection to adbd, kept open between
+// requests and opened again when it breaks or the port changes.
+var adbConn struct {
 	sync.Mutex
-	k *adb.Key
+	key  *adb.Key
+	addr string
+	c    *adb.Conn
 }
 
-// devtoolsDial opens Chrome's DevTools socket through adbd.
-func devtoolsDial(ctx context.Context) (net.Conn, error) {
+func adbConnection() (*adb.Conn, error) {
 	if AndroidChrome.ADBKeyDir == "" || AndroidChrome.ADBPortFile == "" {
 		return nil, errors.New("Wireless debugging is not set up")
 	}
@@ -64,22 +67,47 @@ func devtoolsDial(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, errors.New("Wireless debugging is off or not paired")
 	}
-	adbKey.Lock()
-	if adbKey.k == nil {
-		if adbKey.k, err = adb.LoadOrCreateKey(AndroidChrome.ADBKeyDir); err != nil {
-			adbKey.Unlock()
+	addr := net.JoinHostPort("127.0.0.1", strings.TrimSpace(string(raw)))
+	adbConn.Lock()
+	defer adbConn.Unlock()
+	if adbConn.c != nil {
+		select {
+		case <-adbConn.c.Done():
+			adbConn.c = nil
+		default:
+			if adbConn.addr == addr {
+				return adbConn.c, nil
+			}
+			adbConn.c.Close()
+			adbConn.c = nil
+		}
+	}
+	if adbConn.key == nil {
+		if adbConn.key, err = adb.LoadOrCreateKey(AndroidChrome.ADBKeyDir); err != nil {
 			return nil, err
 		}
 	}
-	k := adbKey.k
-	adbKey.Unlock()
-	c, err := adb.Dial(net.JoinHostPort("127.0.0.1", strings.TrimSpace(string(raw))), k)
+	c, err := adb.Dial(addr, adbConn.key)
 	if err != nil {
 		return nil, fmt.Errorf("Wireless debugging: %w", err)
 	}
+	adbConn.c, adbConn.addr = c, addr
+	return c, nil
+}
+
+// devtoolsDial opens Chrome's DevTools socket through adbd.
+func devtoolsDial(ctx context.Context) (net.Conn, error) {
+	c, err := adbConnection()
+	if err != nil {
+		return nil, err
+	}
 	s, err := c.Open("localabstract:chrome_devtools_remote")
 	if err != nil {
-		c.Close()
+		select {
+		case <-c.Done():
+			return nil, fmt.Errorf("Wireless debugging: %v", c.Err())
+		default:
+		}
 		return nil, fmt.Errorf("%w (%v)", errNoChrome, err)
 	}
 	return s, nil

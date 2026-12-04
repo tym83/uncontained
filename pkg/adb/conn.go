@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"time"
 )
@@ -74,11 +75,19 @@ func readMsg(r io.Reader) (message, error) {
 	return m, err
 }
 
-// Conn is an authenticated connection to adbd.
+// Conn is an authenticated connection to adbd that carries any number of
+// streams, one reader dispatching adbd's messages to them. Keeping one
+// connection open is kinder to adbd than connecting for every request.
 type Conn struct {
 	c      net.Conn
 	banner string
-	nextID uint32
+
+	wmu     sync.Mutex // one message at a time on the wire
+	mu      sync.Mutex
+	nextID  uint32
+	streams map[uint32]*stream
+	done    chan struct{}
+	err     error
 }
 
 // ErrNotPaired is returned when adbd does not know our key.
@@ -127,7 +136,10 @@ func Dial(addr string, key *Key) (*Conn, error) {
 		}
 		if m.cmd == cmdCNXN {
 			_ = raw.SetDeadline(time.Time{})
-			return &Conn{c: tc, banner: string(bytes.TrimRight(m.data, "\x00")), nextID: 1}, nil
+			c := &Conn{c: tc, banner: string(bytes.TrimRight(m.data, "\x00")), nextID: 1,
+				streams: map[uint32]*stream{}, done: make(chan struct{})}
+			go c.readLoop()
+			return c, nil
 		}
 		if m.cmd == cmdAUTH {
 			continue // ignored in TLS mode
@@ -138,135 +150,169 @@ func Dial(addr string, key *Key) (*Conn, error) {
 // Banner is adbd's connection banner (device::ro.product.name=...;features=...).
 func (c *Conn) Banner() string { return c.banner }
 
+// Close closes the connection and every stream on it.
 func (c *Conn) Close() error { return c.c.Close() }
 
-// Exec runs a command through the exec: service (no pty, raw output) and
-// returns its output once adbd closes the stream.
-func (c *Conn) Exec(cmd string, timeout time.Duration) ([]byte, error) {
-	local := c.nextID
-	c.nextID++
-	_ = c.c.SetDeadline(time.Now().Add(timeout))
-	defer c.c.SetDeadline(time.Time{})
-	if err := writeMsg(c.c, message{cmd: cmdOPEN, arg0: local, data: []byte("exec:" + cmd + "\x00")}); err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	var remote uint32
-	for {
-		m, err := readMsg(c.c)
-		if err != nil {
-			return out.Bytes(), err
+// Done is closed when the connection is gone; Err then says why.
+func (c *Conn) Done() <-chan struct{} { return c.done }
+
+func (c *Conn) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *Conn) write(m message) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return writeMsg(c.c, m)
+}
+
+func (c *Conn) readLoop() {
+	var err error
+	defer func() {
+		c.mu.Lock()
+		c.err = err
+		streams := c.streams
+		c.streams = map[uint32]*stream{}
+		c.mu.Unlock()
+		for _, s := range streams {
+			s.closeLocal()
 		}
-		if m.arg1 != local {
+		close(c.done)
+		c.c.Close()
+	}()
+	for {
+		var m message
+		if m, err = readMsg(c.c); err != nil {
+			return
+		}
+		c.mu.Lock()
+		s := c.streams[m.arg1]
+		c.mu.Unlock()
+		if s == nil {
+			if m.cmd == cmdWRTE || m.cmd == cmdOKAY {
+				// A stream we no longer know: tell adbd it is closed.
+				_ = c.write(message{cmd: cmdCLSE, arg0: m.arg1, arg1: m.arg0})
+			}
 			continue
 		}
 		switch m.cmd {
 		case cmdOKAY:
-			remote = m.arg0
+			s.okay(m.arg0)
 		case cmdWRTE:
-			remote = m.arg0
-			out.Write(m.data)
-			if err := writeMsg(c.c, message{cmd: cmdOKAY, arg0: local, arg1: remote}); err != nil {
-				return out.Bytes(), err
+			s.deliver(m.data)
+			if err = c.write(message{cmd: cmdOKAY, arg0: s.local, arg1: m.arg0}); err != nil {
+				return
 			}
 		case cmdCLSE:
-			if remote != 0 {
-				_ = writeMsg(c.c, message{cmd: cmdCLSE, arg0: local, arg1: remote})
-			}
-			return out.Bytes(), nil
+			c.forget(s.local)
+			s.closeLocal()
 		}
 	}
 }
 
-// Open opens one stream to an adbd service, for example
-// "localabstract:chrome_devtools_remote", and hands the connection over to
-// it: adbd connects to the socket itself, which the shell user may not.
-// Closing the stream closes the connection.
+func (c *Conn) forget(id uint32) {
+	c.mu.Lock()
+	delete(c.streams, id)
+	c.mu.Unlock()
+}
+
+// Open opens a stream to an adbd service, for example
+// "localabstract:chrome_devtools_remote" (adbd connects to the socket
+// itself, which the shell user may not) or "exec:id".
 func (c *Conn) Open(service string) (net.Conn, error) {
+	c.mu.Lock()
+	if c.err != nil || c.streams == nil {
+		c.mu.Unlock()
+		return nil, errors.New("adb: connection closed")
+	}
 	local := c.nextID
 	c.nextID++
-	_ = c.c.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := writeMsg(c.c, message{cmd: cmdOPEN, arg0: local, data: []byte(service + "\x00")}); err != nil {
+	s := &stream{c: c, local: local, opened: make(chan uint32, 1), acks: make(chan struct{}, 1),
+		data: make(chan []byte, 64), closed: make(chan struct{})}
+	c.streams[local] = s
+	c.mu.Unlock()
+	if err := c.write(message{cmd: cmdOPEN, arg0: local, data: []byte(service + "\x00")}); err != nil {
+		c.forget(local)
 		return nil, err
 	}
-	for {
-		m, err := readMsg(c.c)
-		if err != nil {
-			return nil, err
-		}
-		if m.arg1 != local {
-			continue
-		}
-		switch m.cmd {
-		case cmdOKAY:
-			_ = c.c.SetDeadline(time.Time{})
-			s := &stream{c: c, local: local, remote: m.arg0, acks: make(chan struct{}, 1)}
-			go s.readLoop()
-			return s, nil
-		case cmdCLSE:
-			return nil, fmt.Errorf("adb: %s refused", service)
-		}
+	select {
+	case remote := <-s.opened:
+		s.remote = remote
+		return s, nil
+	case <-s.closed:
+		return nil, fmt.Errorf("adb: %s refused", service)
+	case <-time.After(10 * time.Second):
+		c.forget(local)
+		return nil, fmt.Errorf("adb: %s: no answer", service)
 	}
+}
+
+// Exec runs a command through the exec: service (no pty, raw output) and
+// returns its output once adbd closes the stream.
+func (c *Conn) Exec(cmd string, timeout time.Duration) ([]byte, error) {
+	s, err := c.Open("exec:" + cmd)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	_ = s.SetReadDeadline(time.Now().Add(timeout))
+	return io.ReadAll(s)
 }
 
 // stream is one adb stream presented as a net.Conn.
 type stream struct {
 	c             *Conn
 	local, remote uint32
-	wmu           sync.Mutex
+	opened        chan uint32
 	acks          chan struct{}
+	data          chan []byte
+	closed        chan struct{}
+	once          sync.Once
+	isOpen        bool
 
 	rmu     sync.Mutex
 	pending []byte
-	data    chan []byte
-	closed  chan struct{}
-	once    sync.Once
-	init    sync.Once
+
+	dmu      sync.Mutex
+	deadline time.Time
 }
 
-func (s *stream) setup() {
-	s.init.Do(func() {
-		s.data = make(chan []byte, 16)
-		s.closed = make(chan struct{})
-	})
-}
-
-func (s *stream) readLoop() {
-	s.setup()
-	defer s.once.Do(func() { close(s.closed) })
-	for {
-		m, err := readMsg(s.c.c)
-		if err != nil || m.arg1 != s.local {
-			if err != nil {
-				return
-			}
-			continue
-		}
-		switch m.cmd {
-		case cmdWRTE:
-			s.data <- m.data
-			s.wmu.Lock()
-			err := writeMsg(s.c.c, message{cmd: cmdOKAY, arg0: s.local, arg1: s.remote})
-			s.wmu.Unlock()
-			if err != nil {
-				return
-			}
-		case cmdOKAY:
-			select {
-			case s.acks <- struct{}{}:
-			default:
-			}
-		case cmdCLSE:
-			return
-		}
+func (s *stream) okay(remote uint32) {
+	if !s.isOpen {
+		s.isOpen = true
+		s.opened <- remote
+		return
+	}
+	select {
+	case s.acks <- struct{}{}:
+	default:
 	}
 }
 
+func (s *stream) deliver(b []byte) {
+	select {
+	case s.data <- b:
+	case <-s.closed:
+	}
+}
+
+func (s *stream) closeLocal() { s.once.Do(func() { close(s.closed) }) }
+
 func (s *stream) Read(p []byte) (int, error) {
-	s.setup()
 	s.rmu.Lock()
 	defer s.rmu.Unlock()
 	if len(s.pending) == 0 {
+		var timeout <-chan time.Time
+		s.dmu.Lock()
+		dl := s.deadline
+		s.dmu.Unlock()
+		if !dl.IsZero() {
+			t := time.NewTimer(time.Until(dl))
+			defer t.Stop()
+			timeout = t.C
+		}
 		select {
 		case b := <-s.data:
 			s.pending = b
@@ -277,6 +323,8 @@ func (s *stream) Read(p []byte) (int, error) {
 			default:
 				return 0, io.EOF
 			}
+		case <-timeout:
+			return 0, os.ErrDeadlineExceeded
 		}
 	}
 	n := copy(p, s.pending)
@@ -284,17 +332,13 @@ func (s *stream) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// Write sends at most maxData bytes per message and waits for adbd's OKAY
-// before the next one, as the protocol requires.
+// Write sends at most 64 KiB per message and waits for adbd's OKAY before
+// the next one, as the protocol requires.
 func (s *stream) Write(p []byte) (int, error) {
-	s.setup()
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), 64*1024)
-		s.wmu.Lock()
-		err := writeMsg(s.c.c, message{cmd: cmdWRTE, arg0: s.local, arg1: s.remote, data: p[:n]})
-		s.wmu.Unlock()
-		if err != nil {
+		if err := s.c.write(message{cmd: cmdWRTE, arg0: s.local, arg1: s.remote, data: p[:n]}); err != nil {
 			return written, err
 		}
 		select {
@@ -310,15 +354,27 @@ func (s *stream) Write(p []byte) (int, error) {
 	return written, nil
 }
 
+// Close closes the stream; the connection stays open for others.
 func (s *stream) Close() error {
-	s.wmu.Lock()
-	_ = writeMsg(s.c.c, message{cmd: cmdCLSE, arg0: s.local, arg1: s.remote})
-	s.wmu.Unlock()
-	return s.c.Close()
+	s.c.forget(s.local)
+	select {
+	case <-s.closed:
+	default:
+		_ = s.c.write(message{cmd: cmdCLSE, arg0: s.local, arg1: s.remote})
+	}
+	s.closeLocal()
+	return nil
 }
 
-func (s *stream) LocalAddr() net.Addr                { return s.c.c.LocalAddr() }
-func (s *stream) RemoteAddr() net.Addr               { return s.c.c.RemoteAddr() }
-func (s *stream) SetDeadline(t time.Time) error      { return s.c.c.SetDeadline(t) }
-func (s *stream) SetReadDeadline(t time.Time) error  { return s.c.c.SetReadDeadline(t) }
-func (s *stream) SetWriteDeadline(t time.Time) error { return s.c.c.SetWriteDeadline(t) }
+func (s *stream) LocalAddr() net.Addr  { return s.c.c.LocalAddr() }
+func (s *stream) RemoteAddr() net.Addr { return s.c.c.RemoteAddr() }
+func (s *stream) SetDeadline(t time.Time) error {
+	return s.SetReadDeadline(t)
+}
+func (s *stream) SetReadDeadline(t time.Time) error {
+	s.dmu.Lock()
+	s.deadline = t
+	s.dmu.Unlock()
+	return nil
+}
+func (s *stream) SetWriteDeadline(time.Time) error { return nil }
