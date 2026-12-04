@@ -52,6 +52,47 @@ jobs:
       if: always()
       with: {name: android-e2e, path: e2e/}
 
+  images:
+    # Container images run by the agent in the APK, as on a phone: the
+    # matrix row "Android" of docs/portability-matrix.md.
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # images published by images.yaml and convert.yaml, all public
+      IMAGE_TAG: sha-e1b2b90
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - uses: actions/download-artifact@v4
+      with: {name: apk}
+    - name: control plane binaries
+      run: mkdir -p out && go build -o out/ ./cmd/uncontained-apiserver ./cmd/kubectl-uncontained
+    - name: tools
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq asciinema >/dev/null
+        sudo curl -sfLo /usr/local/bin/agg https://github.com/asciinema/agg/releases/download/v1.5.0/agg-x86_64-unknown-linux-gnu && sudo chmod +x /usr/local/bin/agg
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        target: google_apis
+        arch: x86_64
+        disable-animations: true
+        script: bash hack/android-images-e2e.sh uncontained-agent.apk out ${{ env.IMAGE_TAG }}
+    - name: summary
+      if: always()
+      run: |
+        [ -f e2e/15-android-apk-images.cast ] && agg --cols 120 --rows 30 --font-size 14 e2e/15-android-apk-images.cast e2e/15-android-apk-images.gif || true
+        echo "| image | ok | detail |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|" >> $GITHUB_STEP_SUMMARY
+        jq -r '"| \(.image) | \(.ok) | \(.detail[0:200]) |"' e2e/matrix-apk.jsonl >> $GITHUB_STEP_SUMMARY || true
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: android-images, path: e2e/}
+
   chrome:
     # Chrome as a Program between the Linux runner and Chrome on the
     # emulator, and the adb pairing client against the emulator's adbd.
