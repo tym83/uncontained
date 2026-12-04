@@ -356,6 +356,198 @@ The casts in [`docs/casts/`](casts/) are recorded by the CI job; each has a
    uncontained Program started before the module was installed keeps
    printing its ticks: the core and its workloads did not restart.
 
+## Two implementations of the Pod API
+
+The module above serves the Pod API with stock components, and its kubelet
+runs Linux containers. The same API can be served for machines that have
+no kubelet and no Linux at all: FreeBSD, illumos, OpenBSD, NetBSD, macOS
+and Windows hosts that run the uncontained agent. One kube-apiserver of the
+module then has Nodes of two kinds, and a Pod lands on either according to
+its `nodeSelector`, while kubectl, the scheduler, the controllers and
+kube-proxy stay exactly as they are.
+
+### Design: a node provider, not a second API server
+
+There were two ways to do it. The first, chosen here, is a node provider in
+the style of virtual-kubelet: `cmd/unc-node-provider` (`pkg/nodeprovider`)
+is one process next to the module that plays the kubelet for every
+non-Linux Machine of the core. The second would be another implementation
+of the Pod API itself, an API server that stores Pods as Machines and Runs.
+That would replace the scheduler, the Deployment, ReplicaSet and
+EndpointSlice controllers and kube-proxy with code of our own; the node
+provider keeps all of them upstream and unchanged, and only the part that a
+kubelet does on its own node is new. The two implementations of the Pod API
+are therefore the kubelet with containerd and the provider with the
+uncontained agents, behind one module.
+
+The provider talks only to the core: Pods and Nodes reach the module
+through the ResourceDelegation, while Machines, Runs, ConfigMaps, Secrets
+and Leases are the core's own. On the stand it uses the admin kubeconfig;
+the rights it needs are nodes, nodes/status, pods, pods/status, leases,
+runs, machines (read), configmaps and secrets (read) and
+serviceaccounts/token.
+
+**Nodes.** For every Ready Machine whose OS is not `linux` and that runs
+images (a `container:` capability), or every Machine matching
+`--machine-selector`, the provider keeps a Node of the same name, labelled
+`kubernetes.io/os`, `kubernetes.io/arch`, `kubernetes.io/hostname`,
+`type=uncontained` and `uncontained.dev/isolation`. Its Ready condition
+follows the Machine's heartbeat; capacity is fixed by flags (4 CPU, 8 GiB,
+110 pods by default, since the agents do not report it); the kubelet
+version reads `uncontained/<agent version>` and the runtime
+`uncontained://jail`, `chroot` or `process`. Every ten seconds the provider
+updates the Node's status and its Lease in `kube-node-lease`, so the node
+lifecycle controller of the module treats it like any other node. A Node
+whose Machine disappears is deleted. No taint is set: a Deployment without
+a node selector spreads over all nodes and every node runs the variant of
+the image for its own OS.
+
+**Addresses.** The module's kube-apiserver reaches a kubelet at the Node's
+`InternalIP` and `daemonEndpoints.kubeletEndpoint.Port`
+(`--kubelet-preferred-address-types InternalIP,Hostname`). For the
+provider's Nodes these are the provider's own host and port (10260 by
+default), since the provider serves the kubelet API for all of them. A
+Pod's IP is the machine's own address: agents now report
+`status.addresses` of the Machine (unicast addresses, IPv4 first), and the
+processes of a Pod share the machine's network stack.
+
+**Pods.** Each container of a Pod bound to such a Node becomes a Run in the
+Pod's namespace, named `<pod>-<container>`, labelled
+`uncontained.dev/machine` (the agent selects its Runs by it) and
+`uncontained.dev/pod-uid`, with an owner reference to the Pod so the core's
+garbage collector removes Runs of Pods that are gone. The Run carries the
+image, the platform `<os>/<arch>;isolation=<kind>` of the machine, command
+and args with Kubernetes semantics (`command` replaces the entrypoint,
+`args` replace the image's Cmd: RunSpec `replaceCmd`), `$(VAR)` references
+expanded, the restart policy and the environment resolved by the provider:
+plain values, `configMapKeyRef`, `secretKeyRef`, `fieldRef`
+(`metadata.name`, `namespace`, `uid`, `labels`, `annotations`,
+`spec.nodeName`, `spec.serviceAccountName`, `status.podIP`,
+`status.hostIP`), `resourceFieldRef` and `envFrom`.
+
+Volumes become RunSpec `files`: configMap, secret, downwardAPI and
+projected volumes are rendered into files at `mountPath/key` (with
+`items`, modes and `subPath`), the projected service account token is a
+token bound to the Pod, and an emptyDir is an empty directory. The agent
+writes them into the Run's own copy of the image's filesystem (hard links
+to the shared unpacked image, so a file written for one Pod does not
+change another). In a jail or a chroot the program sees them at their
+paths; as a plain process it sees them below `$UNC_ROOTFS`, which the
+agent sets to that copy. Other volume kinds (hostPath, persistent volumes)
+are not supported, and the files are written once at start: a changed
+ConfigMap reaches a Pod only when it is recreated, and the token is not
+refreshed.
+
+The Pod's status is derived from its Runs: phase (Pending, Running,
+Succeeded, Failed), container states with start and finish times and exit
+codes, restart counts, the Ready and ContainersReady conditions, the Pod
+and host IP and the start time. When a Pod is deleted, the provider
+deletes its Runs (the agent stops the processes) and then removes the Pod
+with a grace period of zero, as a kubelet does when its containers have
+stopped. A Run that could not start (the image has no variant for the
+machine, the pull failed) is started again after ten seconds unless the
+restart policy is `Never`; processes that exit are restarted by the agent.
+Init containers, probes and resource limits are not applied.
+
+**Kubelet API.** The provider serves TLS on its port and requires a client
+certificate from the core's CA, which the module's kube-apiserver presents
+(`--kubelet-client-certificate`); its own serving certificate is
+self-signed, because the stand's kube-apiserver does not verify kubelet
+certificates. `GET /containerLogs/{namespace}/{pod}/{container}` answers
+`kubectl logs` from the Run's `status.output` (the agent keeps the last
+lines of a Run there), with `tailLines`, `limitBytes` and `follow`, which
+polls the Run every second. `exec`, `attach` and `port-forward` answer
+501: the agent's `exec` capability means it can start processes, but there
+is no channel from the API to a running process's standard streams.
+
+### Isolation on each system
+
+The image driver of the agent (`pkg/agent/image_*.go`) picks the
+isolation by the system and by whether the agent runs as root:
+
+| system | isolation | how |
+|---|---|---|
+| Linux | `chroot` | chroot into the unpacked image, `/dev` and `/proc` mounted (stock module Pods use containerd instead) |
+| FreeBSD | `jail` | `jail(8)`: a non-persistent jail rooted at the image, the host's network (`ip4=inherit`, `ip6=inherit`), the Pod's name as host name, a devfs under ruleset 4 |
+| illumos | `chroot` | chroot into the image with `/dev` and `/devices` over lofs; the host's `/lib` and `/usr/lib` read-only, because programs on illumos, Go ones included, link libc dynamically |
+| OpenBSD, NetBSD, macOS, Windows, and any system without root | `process` | a process group in the image's directory |
+
+Zones would isolate more on illumos, but a zone has to be installed from a
+package repository, which takes minutes per zone and more memory than the
+stand's virtual machines have; chroot starts a Pod in seconds. Resource
+caps through `prctl` or `rctladm` would be a small next step.
+
+### Stand and results
+
+The stand is one Debian virtual machine that runs `deploy/module/stand.sh`
+in single-host mode (the core on its address, the stock module, one Linux
+node with containerd), `unc-node-provider` as a systemd unit, and agents on
+four virtual machines (FreeBSD 15.0, OmniOS r151060, OpenBSD 8.0,
+NetBSD 10.1), started as root. macOS and Windows are GitHub-hosted runners
+of the `stand-agent` workflow, joined through a Cloudflare quick tunnel
+with their job's OIDC token (see [github-oidc.md](github-oidc.md); the core
+gets the AuthenticationConfiguration through `CORE_ARGS`).
+
+All Pods use one image index, `ghcr.io/tym83/unc-hello`, built natively for
+every system by `images.yaml`; the node pulls the variant for its own OS.
+
+| OS | machine | node | isolation | Pod | logs | Service endpoint | exec |
+|---|---|---|---|---|---|---|---|
+| Linux | Debian 13 VM | kubelet, containerd | container | Running | yes | yes | yes |
+| FreeBSD | 15.0 VM | unc-node-provider | jail | Running | yes | yes | 501 |
+| illumos | OmniOS r151060 VM | unc-node-provider | chroot | Running | yes | yes | 501 |
+| OpenBSD | 8.0 VM | unc-node-provider | process | Running | yes | yes | 501 |
+| NetBSD | 10.1 VM | unc-node-provider | process | Running | yes | yes | 501 |
+| macOS | GitHub runner, arm64 | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
+| Windows | GitHub runner, Server | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
+
+The Service check: a Service whose selector matches Pods on Linux,
+FreeBSD, illumos, OpenBSD and NetBSD gets one EndpointSlice with five
+endpoints (the Linux pod's address and the four machines' addresses), and
+twenty requests from the Linux host to its ClusterIP are answered by all
+five systems; the unchanged kube-proxy forwards to the machines'
+addresses like to any pod. The runners' Pods have their runners'
+addresses, which the stand cannot reach, so they are left out of the
+Service; their logs still come through the provider.
+
+### Conformance subset
+
+The upstream e2e tests use agnhost and busybox images, which have no
+FreeBSD or illumos builds, so the full suite cannot run on these Nodes.
+`hack/pods-check.sh` mirrors the applicable tests of `test/e2e/common/node`
+with `unc-hello` (`-once`, `-env`, `-cat`, the last reading paths below
+`$UNC_ROOTFS` when it is set) and runs them on each OS, Linux included as
+the reference:
+
+| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| freebsd | provider, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| openbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| netbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| darwin | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| windows | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+
+The checks are: a Pod runs to completion (`run`); a failing container
+fails the Pod with its exit code (`fail`); `kubectl logs` (`logs`); a
+ConfigMap and a Secret as environment variables (`env-cm`, `env-sec`);
+the downward API as environment: pod name, namespace, pod IP, node name
+(`env-dw`); composed variables `$(A)-$(B)` (`expand`); a ConfigMap, a
+Secret and the downward API (pod name, labels) as volumes (`vol-cm`,
+`vol-sec`, `vol-dw`); and deleting a Pod (`delete`).
+
+### Casts
+
+- **Two modules** (`15-two-modules`): the ResourceDelegation and the units,
+  the Machines of six systems, the Nodes of two kinds with their kubelet
+  versions and runtimes, their Leases, one Deployment spread by the
+  unchanged scheduler over all nodes, and the Runs owned by its Pods.
+- **Pods on every OS** (`16-pods-on-every-os`): `kubectl run` with a node
+  selector per OS, the Pods Ready on every system, their logs, a Service
+  answered by five systems, and `kubectl exec` refused with the provider's
+  501.
+
 ## Upstreaming
 
 The pieces map onto upstream changes of modest size:
