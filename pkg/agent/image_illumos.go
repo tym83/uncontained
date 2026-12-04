@@ -11,7 +11,8 @@ import (
 
 // As root on illumos the image driver runs a variant chrooted into the
 // unpacked image, with /dev and /devices loopback-mounted (the names in
-// /dev are links into /devices) and the host's resolver files. A zone
+// /dev are links into /devices), the host's /lib and /usr/lib read-only
+// when the image has none, and the host's resolver files. A zone
 // would isolate more, but installing one takes minutes and a package
 // repository; chroot keeps a Pod's start in seconds.
 func isolation() string {
@@ -30,13 +31,14 @@ func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {
 			}
 		}
 	}
-	lofs := func(src, dst string) error {
+	lofs := func(src, dst string, opts ...string) error {
 		dst = filepath.Join(rootfs, dst)
 		_ = exec.Command("/usr/sbin/umount", dst).Run() // left over from a crash
 		if err := os.MkdirAll(dst, 0o755); err != nil {
 			return err
 		}
-		if out, err := exec.Command("/usr/sbin/mount", "-F", "lofs", src, dst).CombinedOutput(); err != nil {
+		args := append(append([]string{"-F", "lofs"}, opts...), src, dst)
+		if out, err := exec.Command("/usr/sbin/mount", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("mount %s: %v: %s", dst, err, strings.TrimSpace(string(out)))
 		}
 		mounted = append(mounted, dst)
@@ -44,6 +46,18 @@ func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {
 	}
 	for _, d := range []string{"/devices", "/dev"} {
 		if err := lofs(d, d); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	// Programs on illumos link libc dynamically (Go ones too, through
+	// the runtime loader /usr/lib/amd64/ld.so.1): an image without its own
+	// libraries gets the host's, read-only.
+	for _, d := range []string{"/lib", "/usr/lib"} {
+		if entries, err := os.ReadDir(filepath.Join(rootfs, d)); err == nil && len(entries) > 0 {
+			continue
+		}
+		if err := lofs(d, d, "-o", "ro"); err != nil {
 			cleanup()
 			return nil, err
 		}

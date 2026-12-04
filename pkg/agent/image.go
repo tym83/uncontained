@@ -25,11 +25,12 @@ import (
 )
 
 // The image driver runs the variant of a multi-platform OCI image built
-// for this machine's own OS and architecture as a plain process: it pulls
-// the variant, unpacks its layers into a directory and starts the
-// entrypoint there. There is no isolation beyond a process group, so it
-// reports "container:<os>/<arch>;isolation=process". Images follow the
-// rules in docs/interfaces.md ("Multi-OS images").
+// for this machine's own OS and architecture: it pulls the variant,
+// unpacks its layers into a directory and starts the entrypoint there, as
+// root in a chroot (Linux, illumos) or a jail (FreeBSD), otherwise as a
+// process group ("container:<os>/<arch>;isolation=<kind>", see
+// image_<os>.go). Images follow the rules in docs/interfaces.md
+// ("Multi-OS images").
 
 // Plan 9 has no symbolic or hard links: links in a layer become copies of
 // their targets once all layers are unpacked (see unpackLinks).
