@@ -138,9 +138,13 @@ func (s *supervisor) run_(parent context.Context) {
 		}
 		s.mu.Lock()
 		s.proc = proc
-		stopping := s.stopping
+		stopping, release := s.stopping, s.release
 		s.mu.Unlock()
 		if stopping {
+			// Released while starting: the Run left before it ran.
+			if l, ok := proc.(leaver); ok && release {
+				l.Leaving()
+			}
 			proc.Stop()
 		}
 		s.setPhase(api.PhaseRunning)
@@ -148,7 +152,7 @@ func (s *supervisor) run_(parent context.Context) {
 		code, waitErr := s.watch(ctx, proc)
 
 		s.mu.Lock()
-		stopping, release := s.stopping, s.release
+		stopping, release = s.stopping, s.release
 		s.proc = nil
 		s.mu.Unlock()
 		if stopping {
