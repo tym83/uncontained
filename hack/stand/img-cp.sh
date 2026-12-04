@@ -49,6 +49,12 @@ start() {
   cp $D/pki/ca.crt $OUT/files/ca.crt
   until url=$(journalctl -u unc-tunnel --no-pager | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1) && [ -n "$url" ]; do sleep 2; done
   echo "$url" > $D/tunnel-url
+  # GitHub runners of the stand-agent workflow join as gh-windows and
+  # gh-macos with their OIDC identity (docs/github-oidc.md)
+  for m in gh-windows gh-macos; do
+    until KUBECONFIG=$D/pki/admin.kubeconfig $OUT/kubectl-uncontained join $m \
+      --bind-user github:tym83/uncontained:stand-agent --token-only >/dev/null 2>&1; do sleep 2; done
+  done
   echo "control plane https://$IP:6443, tunnel $url"
 }
 

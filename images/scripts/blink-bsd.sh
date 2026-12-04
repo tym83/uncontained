@@ -17,11 +17,20 @@ prefix=$shim/inst
 	-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null &&
 	cmake --build b -j2 >/dev/null && cmake --install b >/dev/null)
 cd "$blink"
-CFLAGS="-I$prefix/include/libepoll-shim" LDLIBS="$prefix/lib/libepoll-shim-interpose.a $prefix/lib/libepoll-shim.a -lrt" ./configure >configure.log 2>&1 || { tail -20 configure.log; exit 1; }
-if ! grep -q '^#define HAVE_EPOLL_PWAIT1' config.h; then
+rt=; [ -e /usr/lib/librt.a ] || [ -e /usr/lib/librt.so ] && rt=-lrt
+plain() { # blink as upstream builds it, without epoll
+	gmake clean >/dev/null 2>&1 || true
+	rm -f config.h config.mk
+	./configure >configure.log 2>&1 || { tail -20 configure.log; exit 1; }
+	gmake -j2 o//blink/blink
+}
+if CFLAGS="-I$prefix/include/libepoll-shim" LDLIBS="$prefix/lib/libepoll-shim-interpose.a $prefix/lib/libepoll-shim.a $rt" \
+	./configure >configure.log 2>&1 && grep -q '^#define HAVE_EPOLL_PWAIT1' config.h && gmake -j2 o//blink/blink; then
+	echo "blink: built with epoll-shim"
+else
 	# without epoll blink still runs programs that do not use it
-	echo "blink: epoll not detected, building without it; the check said:"
-	grep -A25 'checking for epoll_pwait()' config.log | grep -v '^$' | head -30 || true
+	echo "blink: epoll-shim build failed, building without it; the epoll check said:"
+	grep -A25 'checking for epoll_pwait()' configure.log config.log 2>/dev/null | grep -v '^$' | head -30 || true
+	plain
 fi
-gmake -j2 o//blink/blink
 cp o//blink/blink "$out"

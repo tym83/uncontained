@@ -78,8 +78,8 @@
      SYSCALL(4, 0x0E8, "epoll_wait", SysEpollWait, STRACE_4);
      SYSCALL(6, 0x119, "epoll_pwait", SysEpollPwait, STRACE_6);
 --- a/blink/ioctl.c	2026-12-04 09:02:54
-+++ b/blink/ioctl.c	2026-12-04 09:02:54
-@@ -206,6 +206,21 @@
++++ b/blink/ioctl.c	2026-12-04 09:28:01
+@@ -206,6 +206,25 @@
    return VfsFcntl(fildes, F_SETFL, (oflags & SETFL_FLAGS) | O_NDELAY);
  }
  
@@ -90,18 +90,22 @@
 +  if (CopyFromUserRead(m, word, addr, 4) == -1) return -1;
 +  if ((oflags = GetOflags(m, fildes)) == -1) return -1;
 +  oflags &= SETFL_FLAGS;
++#ifdef O_ASYNC
 +  if (Read32(word)) {
 +    oflags |= O_ASYNC;
 +  } else {
 +    oflags &= ~O_ASYNC;
 +  }
 +  return VfsFcntl(fildes, F_SETFL, oflags);
++#else
++  return einval();
++#endif
 +}
 +
  static int IoctlFioclex(struct Machine *m, int fildes) {
    return VfsFcntl(fildes, F_SETFD, FD_CLOEXEC);
  }
-@@ -339,6 +354,8 @@
+@@ -339,6 +358,8 @@
  #ifndef DISABLE_NONPOSIX
      case FIONBIO_LINUX:
        return IoctlFionbio(m, fildes);

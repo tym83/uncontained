@@ -1,0 +1,42 @@
+$ kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.osVersion,CAPABILITIES:.status.capabilities | cut -c1-138
+NAME              OS                                                               CAPABILITIES
+gh-macos          macOS 26.7.2 (25G332)                                            [container:darwin/arm64;isolation=process wasm exec app
+gh-windows        Microsoft Windows [Version 10.0.26100.33828]                     [container:windows/amd64;isolation=process wasm exec ap
+unc-img-freebsd   FreeBSD 15.0-RELEASE-p14                                         [container:freebsd/amd64;isolation=process wasm exec]
+unc-img-linux     Debian GNU/Linux 13 (trixie), Linux 6.12.118+deb13-cloud-amd64   [container:linux/amd64;isolation=chroot wasm exec]
+unc-img-omnios    SunOS 5.11 omnios-r151060-513bc64de92                            [container:illumos/amd64;isolation=process wasm exec]
+unc-img-openbsd   OpenBSD 8.0                                                      [container:openbsd/amd64;isolation=process wasm exec]
+$ cat /tmp/hello-everywhere.yaml
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata: {name: hello}
+spec:
+  image: ghcr.io/tym83/unc-hello:sha-2c37b2b
+  platforms: [linux/amd64, darwin/arm64, windows/amd64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64, plan9/amd64, wasip1/wasm]
+  variants: [{args: [-once]}]
+  restartPolicy: Never
+$ kubectl apply -f /tmp/hello-everywhere.yaml
+program.uncontained.dev/hello created
+$ sleep 40; kubectl get runs -l uncontained.dev/program=hello -o custom-columns=RUN:.metadata.name,PLATFORM:.spec.platform,PHASE:.status.phase
+RUN                     PLATFORM                          PHASE
+hello-gh-macos          darwin/arm64;isolation=process    Succeeded
+hello-gh-windows        windows/amd64;isolation=process   Succeeded
+hello-unc-img-freebsd   freebsd/amd64;isolation=process   Succeeded
+hello-unc-img-linux     linux/amd64;isolation=chroot      Succeeded
+hello-unc-img-omnios    illumos/amd64;isolation=process   Succeeded
+hello-unc-img-openbsd   openbsd/amd64;isolation=process   Succeeded
+$ kubectl uncontained output hello-gh-macos | tail -1
+unc-hello 2c37b2b: darwin/arm64 on sjc20-cw715-46b7e49d-b882-498b-8338-27daf413ced2-E693A2E97CCC.local machine=gh-macos isolation=process
+$ kubectl uncontained output hello-gh-windows | tail -1
+unc-hello 2c37b2b: windows/amd64 on runnervmadfh8 machine=gh-windows isolation=process
+$ kubectl uncontained output hello-unc-img-freebsd | tail -1
+unc-hello 2c37b2b: freebsd/amd64 on vm-instance-unc-img-freebsd machine=unc-img-freebsd isolation=process
+$ kubectl uncontained output hello-unc-img-linux | tail -1
+unc-hello 2c37b2b: linux/amd64 on vm-instance-unc-img-linux machine=unc-img-linux isolation=chroot
+$ kubectl uncontained output hello-unc-img-omnios | tail -1
+unc-hello 2c37b2b: illumos/amd64 on vm-instance-unc-img-omnios machine=unc-img-omnios isolation=process
+$ kubectl uncontained output hello-unc-img-openbsd | tail -1
+unc-hello 2c37b2b: openbsd/amd64 on vm-instance-unc-img-openbsd machine=unc-img-openbsd isolation=process
+$ kubectl delete program hello
+program.uncontained.dev "hello" deleted from default namespace
+
