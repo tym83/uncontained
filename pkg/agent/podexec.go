@@ -98,8 +98,10 @@ func (a *Agent) serveExec(ctx context.Context, req tunnel.Request, st io.ReadWri
 		return
 	}
 	cmd.Env = append([]string(nil), iso.Env...)
-	if req.TTY && !hasEnv(cmd.Env, "TERM") {
-		cmd.Env = append(cmd.Env, "TERM=xterm")
+	if req.TTY {
+		// What a container runtime sets for a terminal; a plain process
+		// would otherwise inherit the agent's own TERM.
+		cmd.Env = append(withoutEnv(cmd.Env, "TERM"), "TERM=xterm")
 	}
 	a.o.Logf("exec in %s/%s (%s): %q tty=%v", req.Namespace, req.Run, iso.Kind, req.Command, req.TTY)
 
@@ -279,13 +281,14 @@ func (a *Agent) servePortForward(ctx context.Context, req tunnel.Request, st io.
 	wg.Wait()
 }
 
-func hasEnv(env []string, name string) bool {
+func withoutEnv(env []string, name string) []string {
+	var out []string
 	for _, e := range env {
-		if len(e) > len(name) && e[:len(name)+1] == name+"=" {
-			return true
+		if !strings.HasPrefix(e, name+"=") {
+			out = append(out, e)
 		}
 	}
-	return false
+	return out
 }
 
 // processCommand starts argv as a plain process next to the Run: a

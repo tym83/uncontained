@@ -124,6 +124,14 @@ func (p *Provider) ServeTunnels(ctx context.Context, so ServerOptions, to Tunnel
 			GroupVersion: tunnel.Group + "/" + tunnel.Version,
 			APIResources: []metav1.APIResource{{Name: "machines/proxy", Kind: "Machine", Verbs: []string{"get"}}}})
 	})
+	// The aggregator downloads every APIService's OpenAPI; there are no
+	// object types here.
+	mux.HandleFunc("GET /openapi/v2", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"swagger": "2.0", "info": map[string]any{"title": tunnel.Group, "version": tunnel.Version}, "paths": map[string]any{}})
+	})
+	mux.HandleFunc("GET /openapi/v3", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, map[string]any{"paths": map[string]any{}})
+	})
 	mux.HandleFunc(gv+"/machines/{name}/proxy", func(w http.ResponseWriter, r *http.Request) {
 		p.acceptTunnel(w, r, allowed)
 	})

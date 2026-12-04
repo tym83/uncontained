@@ -57,8 +57,12 @@ func (a *Agent) tunnelOnce(ctx context.Context) error {
 	case "http":
 		u.Scheme = "ws"
 	}
+	// The client's TLS configuration offers HTTP/2, which has no
+	// upgrade: the WebSocket handshake needs HTTP/1.1.
+	tc := a.c.TLS.Clone()
+	tc.NextProtos = []string{"http/1.1"}
 	d := websocket.Dialer{
-		TLSClientConfig:  a.c.TLS,
+		TLSClientConfig:  tc,
 		Proxy:            http.ProxyFromEnvironment,
 		HandshakeTimeout: 20 * time.Second,
 		ReadBufferSize:   32 << 10,
