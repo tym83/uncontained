@@ -18,6 +18,8 @@ refresh
 # Chrome without first-run screens.
 adb shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
 adb shell am set-debug-app --persistent com.android.chrome
+# Chrome asks for notifications on its first pages: answer it in advance.
+adb shell pm grant com.android.chrome android.permission.POST_NOTIFICATIONS || true
 adb shell am start -W -a android.intent.action.VIEW -d about:blank com.android.chrome >/dev/null; sleep 5
 
 adb install -r "$APK"
