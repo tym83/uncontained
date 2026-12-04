@@ -1,0 +1,75 @@
+# uncontained-apiserver with embedded etcd on four systems (k <host> = kubectl --kubeconfig ~/cp/<host>.kubeconfig)
+$ ssh -n freebsd 'uname -sr; ps -o pid,rss,args -p $(pgrep -f "[u]ncontained-apiserver --data" | head -1) | cut -c1-100'
+FreeBSD 15.0-RELEASE-p14
+ PID    RSS COMMAND
+1458 267272 ./uncontained-apiserver --data-dir /var/unc/data --embedded-etcd-dir /var/unc/etcd --tls
+$ ssh -n openbsd 'uname -sr; ps -o pid,rss,args -p $(pgrep -f "[u]ncontained-apiserver --data" | head -1) | cut -c1-100'
+OpenBSD 8.0
+  PID    RSS COMMAND
+ 2467 178228 ./uncontained-apiserver --data-dir /var/unc/data --embedded-etcd-d
+$ ssh -n netbsd 'uname -sr; ps -o pid,rss,args -p $(pgrep -f "[u]ncontained-apiserver --data" | head -1) | cut -c1-100'
+NetBSD 10.1
+ PID    RSS COMMAND
+1486 154428 ./uncontained-apiserver --data-dir /var/unc/data --embedded-etcd-di
+$ ssh -n omnios 'uname -sr; ps -o pid,rss,args -p $(pgrep -f "[u]ncontained-apiserver --data" | head -1) | cut -c1-100'
+SunOS 5.11
+  PID  RSS COMMAND
+  571 201176 ./uncontained-apiserver --data-dir /var/unc/data --embedded-etcd-dir /var/unc/e
+$ k netbsd get --raw '/readyz?verbose' | grep -i 'etcd\|readyz check'
+[+]etcd ok
+[+]etcd-readiness ok
+readyz check passed
+$ k omnios api-resources --api-group=uncontained.dev
+NAME                  SHORTNAMES   APIVERSION                 NAMESPACED   KIND
+machines              mach         uncontained.dev/v1alpha1   false        Machine
+programs              prog         uncontained.dev/v1alpha1   true         Program
+resourcedelegations   rd           uncontained.dev/v1alpha1   false        ResourceDelegation
+runs                               uncontained.dev/v1alpha1   true         Run
+$ k freebsd get machines
+NAME                          OS        ARCH    READY   RTT-MS   AGE
+debian                        linux     amd64   True    6        64m
+netbsd                        netbsd    amd64   True    9        61m
+omnios                        illumos   amd64   True    4        65m
+openbsd                       openbsd   amd64   True    8        65m
+vm-instance-unc-mod-freebsd   freebsd   amd64   True    7        75m
+$ k openbsd get machines
+NAME                          OS        ARCH    READY   RTT-MS   AGE
+vm-instance-unc-mod-openbsd   openbsd   amd64   True    53       74m
+$ k netbsd get machines
+NAME                         OS       ARCH    READY   RTT-MS   AGE
+vm-instance-unc-mod-netbsd   netbsd   amd64   True    20       61m
+$ k omnios get machines
+NAME                         OS        ARCH    READY   RTT-MS   AGE
+vm-instance-unc-mod-omnios   illumos   amd64   True    79       68m
+# The control plane on FreeBSD, with machines of five systems joined to it
+$ k freebsd get machines -o custom-columns=MACHINE:.metadata.name,OS:.status.os,VERSION:.status.osVersion,RTT-MS:.status.rttMilliseconds
+MACHINE                       OS        VERSION                                                          RTT-MS
+debian                        linux     Debian GNU/Linux 13 (trixie), Linux 6.12.118+deb13-cloud-amd64   6
+netbsd                        netbsd    NetBSD 10.1                                                      9
+omnios                        illumos   SunOS 5.11 omnios-r151060-513bc64de92                            6
+openbsd                       openbsd   OpenBSD 8.0                                                      9
+vm-instance-unc-mod-freebsd   freebsd   FreeBSD 15.0-RELEASE-p14                                         7
+$ k freebsd apply -f examples/hello.yaml
+program.uncontained.dev/hello created
+$ sleep 15; k freebsd get runs -o custom-columns=RUN:.metadata.name,MACHINE:.spec.machineName,PHASE:.status.phase
+RUN                                 MACHINE                       PHASE
+hello-debian                        debian                        Succeeded
+hello-netbsd                        netbsd                        Succeeded
+hello-omnios                        omnios                        Succeeded
+hello-openbsd                       openbsd                       Succeeded
+hello-vm-instance-unc-mod-freebsd   vm-instance-unc-mod-freebsd   Succeeded
+$ kubectl-uncontained output hello-debian --kubeconfig /home/debian/cp/freebsd.kubeconfig | head -3
+Linux vm-instance-unc-mod-build 6.12.118+deb13-cloud-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1 (2026-11-20) x86_64 GNU/Linux
+hello from Linux
+$ kubectl-uncontained output hello-openbsd --kubeconfig /home/debian/cp/freebsd.kubeconfig | head -3
+OpenBSD vm-instance-unc-mod-openbsd 8.0 GENERIC.MP#84 amd64
+hello from OpenBSD
+$ kubectl-uncontained output hello-netbsd --kubeconfig /home/debian/cp/freebsd.kubeconfig | head -3
+NetBSD vm-instance-unc-mod-netbsd 10.1 NetBSD 10.1 (GENERIC) #0: Mon Dec 16 13:08:11 UTC 2024  mkrepro@mkrepro.NetBSD.org:/usr/src/sys/arch/amd64/compile/GENERIC amd64
+hello from NetBSD
+$ kubectl-uncontained output hello-omnios --kubeconfig /home/debian/cp/freebsd.kubeconfig | head -3
+SunOS vm-instance-unc-mod-omnios 5.11 omnios-r151060-513bc64de92 i86pc i386 i86pc
+hello from SunOS
+$ k freebsd delete program hello
+program.uncontained.dev "hello" deleted from default namespace
+

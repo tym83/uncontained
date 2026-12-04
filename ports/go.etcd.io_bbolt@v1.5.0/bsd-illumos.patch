@@ -1,0 +1,19 @@
+diff --git a/unix_test.go b/unix_test.go
+index ac53ad5..0c81366 100644
+--- a/unix_test.go
++++ b/unix_test.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !illumos
+ 
+ package bbolt_test
+ 
+@@ -105,7 +105,7 @@ func skipOnMemlockLimitBelow(t *testing.T, memlockLimitRequest uint64) {
+ 		t.Fatal(err)
+ 	}
+ 
+-	if info.Cur < memlockLimitRequest {
++	if uint64(info.Cur) < memlockLimitRequest { // int64 on FreeBSD
+ 		t.Skipf(
+ 			"skipping as RLIMIT_MEMLOCK is insufficient: %v < %v",
+ 			info.Cur,

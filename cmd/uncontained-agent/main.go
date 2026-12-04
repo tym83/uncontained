@@ -37,6 +37,7 @@ func main() {
 		statusFile  = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
 		noExec      = flag.Bool("disable-exec", false, "do not offer the exec capability")
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
+		regTokens   = flag.String("registry-token-file", "", `bearer tokens for registries, lines "<registry> <token>" or one token for all`)
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
 		version     = flag.Bool("version", false, "print the version and exit")
 		chromeVer   = flag.String("android-chrome-version", "", "Android: Chrome's major version from PackageManager (empty: not installed)")
@@ -45,6 +46,7 @@ func main() {
 	)
 	flag.Parse()
 	agent.AndroidChrome.Version, agent.AndroidChrome.ADBKeyDir, agent.AndroidChrome.ADBPortFile = *chromeVer, *adbKeyDir, *adbPortFile
+	agent.RegistryTokenFile = *regTokens
 	if *insecureReg != "" {
 		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
 	}

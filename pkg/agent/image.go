@@ -1,4 +1,4 @@
-//go:build !js && !plan9
+//go:build !js
 
 package agent
 
@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -32,8 +31,8 @@ import (
 // reports "container:<os>/<arch>;isolation=process". Images follow the
 // rules in docs/interfaces.md ("Multi-OS images").
 
-// go-containerregistry does not build for Plan 9 (its keychain imports the
-// Docker CLI configuration), so Plan 9 agents run no images.
+// Plan 9 has no symbolic or hard links: links in a layer become copies of
+// their targets once all layers are unpacked (see unpackLinks).
 
 func init() {
 	drivers = append([]Driver{imageDriver{}}, drivers...)
@@ -132,7 +131,7 @@ func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs
 		return "", cfg, "", err
 	}
 	plat := v1.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH}
-	img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuth(authn.Anonymous), remote.WithPlatform(plat))
+	img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(registryKeychain{}), remote.WithPlatform(plat))
 	if err != nil {
 		return "", cfg, "", fmt.Errorf("pull %s for %s/%s: %w", ref, plat.OS, plat.Architecture, err)
 	}
@@ -163,15 +162,19 @@ func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs
 	}
 	skip, _ := strconv.Atoi(cf.Config.Labels["dev.uncontained.base-layers"])
 	var size int64
+	links := &deferredLinks{}
 	for i, l := range layers {
 		if i < skip {
 			continue
 		}
-		n, err := unpackLayer(l, rootfs)
+		n, err := unpackLayer(l, rootfs, links)
 		if err != nil {
 			return "", cfg, "", fmt.Errorf("layer %d: %w", i, err)
 		}
 		size += n
+	}
+	if err := links.copy(rootfs); err != nil {
+		return "", cfg, "", err
 	}
 	fmt.Fprintf(out, "pulled %s: %d layers, %d KiB unpacked\n", digest[:19], len(layers)-skip, size>>10)
 	return rootfs, cf.Config, digest, os.WriteFile(filepath.Join(dir, "complete"), nil, 0o644)
@@ -179,7 +182,7 @@ func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs
 
 // unpackLayer extracts a layer, applying OCI whiteouts. Windows layers
 // keep their files under Files/.
-func unpackLayer(l v1.Layer, rootfs string) (int64, error) {
+func unpackLayer(l v1.Layer, rootfs string, links *deferredLinks) (int64, error) {
 	rc, err := l.Uncompressed()
 	if err != nil {
 		return 0, err
@@ -209,6 +212,7 @@ func unpackLayer(l v1.Layer, rootfs string) (int64, error) {
 		target := filepath.Join(rootfs, filepath.FromSlash(p))
 		base := path.Base(p)
 		if base == ".wh..wh..opq" {
+			links.removeUnder(path.Dir(p))
 			entries, _ := os.ReadDir(filepath.Dir(target))
 			for _, e := range entries {
 				_ = os.RemoveAll(filepath.Join(filepath.Dir(target), e.Name()))
@@ -217,6 +221,7 @@ func unpackLayer(l v1.Layer, rootfs string) (int64, error) {
 		}
 		if strings.HasPrefix(base, ".wh.") {
 			_ = os.RemoveAll(filepath.Join(filepath.Dir(target), strings.TrimPrefix(base, ".wh.")))
+			links.remove(path.Join(path.Dir(p), strings.TrimPrefix(base, ".wh.")))
 			continue
 		}
 		mode := os.FileMode(h.Mode & 0o777)
@@ -240,14 +245,22 @@ func unpackLayer(l v1.Layer, rootfs string) (int64, error) {
 			total += n
 		case tar.TypeSymlink:
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
-			_ = os.Remove(target)
+			_ = os.RemoveAll(target)
+			if !linksSupported {
+				links.add(p, linkTarget(p, h.Linkname))
+				continue
+			}
 			if err := os.Symlink(h.Linkname, target); err != nil && runtime.GOOS != "windows" {
 				return total, err
 			}
 		case tar.TypeLink:
-			src := filepath.Join(rootfs, filepath.FromSlash(path.Clean("/"+h.Linkname)))
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
-			_ = os.Remove(target)
+			_ = os.RemoveAll(target)
+			if !linksSupported {
+				links.add(p, path.Clean("/"+h.Linkname))
+				continue
+			}
+			src := filepath.Join(rootfs, filepath.FromSlash(path.Clean("/"+h.Linkname)))
 			if err := os.Link(src, target); err != nil {
 				return total, err
 			}

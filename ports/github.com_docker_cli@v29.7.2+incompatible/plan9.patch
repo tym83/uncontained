@@ -1,0 +1,30 @@
+diff --git b/cli/config/configfile/file_plan9.go b/cli/config/configfile/file_plan9.go
+new file mode 100644
+index 0000000..13a17d5
+--- /dev/null
++++ b/cli/config/configfile/file_plan9.go
+@@ -0,0 +1,14 @@
++package configfile
++
++import "os"
++
++// copyFilePermissions copies the permissions from "src" to "dst". Plan 9
++// file ownership is by name and cannot be changed by the owner, so only
++// the mode is copied.
++func copyFilePermissions(src, dst string) {
++	mode := os.FileMode(0o600)
++	if fi, err := os.Stat(src); err == nil && fi.Mode().IsRegular() {
++		mode = fi.Mode()
++	}
++	_ = os.Chmod(dst, mode)
++}
+diff --git a/cli/config/configfile/file_unix.go b/cli/config/configfile/file_unix.go
+index 06b811e..55fddaa 100644
+--- a/cli/config/configfile/file_unix.go
++++ b/cli/config/configfile/file_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ package configfile
+ 

@@ -1,0 +1,87 @@
+diff --git a/pkg/v1/remote/options.go b/pkg/v1/remote/options.go
+index 749db0b..ed51c43 100644
+--- a/pkg/v1/remote/options.go
++++ b/pkg/v1/remote/options.go
+@@ -20,7 +20,6 @@ import (
+ 	"io"
+ 	"net"
+ 	"net/http"
+-	"syscall"
+ 	"time"
+ 
+ 	"github.com/google/go-containerregistry/internal/retry"
+@@ -69,7 +68,7 @@ type Backoff = retry.Backoff
+ var defaultRetryPredicate retry.Predicate = func(err error) bool {
+ 	// Various failure modes here, as we're often reading from and writing to
+ 	// the network.
+-	if retry.IsTemporary(err) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, net.ErrClosed) {
++	if retry.IsTemporary(err) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || isConnectionReset(err) || errors.Is(err, net.ErrClosed) {
+ 		logs.Warn.Printf("retrying %v", err)
+ 		return true
+ 	}
+diff --git b/pkg/v1/remote/options_errno.go b/pkg/v1/remote/options_errno.go
+new file mode 100644
+index 0000000..8d3d7d2
+--- /dev/null
++++ b/pkg/v1/remote/options_errno.go
+@@ -0,0 +1,27 @@
++// Copyright 2026 Google LLC All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//    http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build !plan9
++
++package remote
++
++import (
++	"errors"
++	"syscall"
++)
++
++// isConnectionReset reports a broken or reset connection.
++func isConnectionReset(err error) bool {
++	return errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
++}
+diff --git b/pkg/v1/remote/options_plan9.go b/pkg/v1/remote/options_plan9.go
+new file mode 100644
+index 0000000..8fc16fa
+--- /dev/null
++++ b/pkg/v1/remote/options_plan9.go
+@@ -0,0 +1,27 @@
++// Copyright 2026 Google LLC All Rights Reserved.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//    http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package remote
++
++import "strings"
++
++// isConnectionReset reports a broken or reset connection. Plan 9 has no
++// errno values; its network errors are strings.
++func isConnectionReset(err error) bool {
++	if err == nil {
++		return false
++	}
++	s := err.Error()
++	return strings.Contains(s, "hungup") || strings.Contains(s, "connection reset") || strings.Contains(s, "write to hungup channel")
++}

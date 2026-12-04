@@ -1,0 +1,68 @@
+diff --git b/pkg/server/options/serving_illumos.go b/pkg/server/options/serving_illumos.go
+new file mode 100644
+index 0000000..f04ff10
+--- /dev/null
++++ b/pkg/server/options/serving_illumos.go
+@@ -0,0 +1,42 @@
++//go:build illumos
++
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package options
++
++import (
++	"fmt"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++// illumos has no SO_REUSEPORT.
++func permitPortReuse(network, addr string, conn syscall.RawConn) error {
++	return fmt.Errorf("port reuse is not supported on illumos")
++}
++
++func permitAddressReuse(network, addr string, conn syscall.RawConn) error {
++	var serr error
++	err := conn.Control(func(fd uintptr) {
++		serr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
++	})
++	if err != nil {
++		return err
++	}
++	return serr
++}
+diff --git a/pkg/server/options/serving_unix.go b/pkg/server/options/serving_unix.go
+index 6f484ac..99e98da 100644
+--- a/pkg/server/options/serving_unix.go
++++ b/pkg/server/options/serving_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !illumos
+ 
+ /*
+ Copyright 2020 The Kubernetes Authors.
+diff --git a/pkg/server/options/serving_unix_test.go b/pkg/server/options/serving_unix_test.go
+index db23538..65f92b5 100644
+--- a/pkg/server/options/serving_unix_test.go
++++ b/pkg/server/options/serving_unix_test.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !illumos
+ 
+ /*
+ Copyright 2020 The Kubernetes Authors.
