@@ -20,7 +20,7 @@ func isolation() string {
 	return "process"
 }
 
-func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd string) (func(), error) {
+func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {
 	type mnt struct {
 		src, dst, fstype string
 		flags            uintptr

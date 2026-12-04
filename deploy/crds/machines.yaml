@@ -37,6 +37,7 @@ spec:
               osVersion: {type: string}
               agentVersion: {type: string}
               capabilities: {type: array, items: {type: string}}
+              addresses: {type: array, items: {type: string}}
               lastHeartbeat: {type: string, format: date-time}
               rttMilliseconds: {type: integer, format: int64}
               conditions:

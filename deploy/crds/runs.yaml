@@ -81,6 +81,18 @@ spec:
               image: {type: string}
               platform: {type: string}
               restartPolicy: {type: string, enum: [Always, OnFailure, Never]}
+              replaceCmd: {type: boolean}
+              hostname: {type: string}
+              files:
+                type: array
+                items:
+                  type: object
+                  required: [path]
+                  properties:
+                    path: {type: string}
+                    data: {type: string, format: byte}
+                    mode: {type: integer, format: int32}
+                    dir: {type: boolean}
           status:
             type: object
             properties:

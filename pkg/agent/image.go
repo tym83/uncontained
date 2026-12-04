@@ -72,11 +72,7 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	if err != nil {
 		return nil, err
 	}
-	argv := append(append([]string{}, cfg.Entrypoint...), cfg.Cmd...)
-	if len(spec.Command) > 0 {
-		argv = append([]string{}, spec.Command...)
-	}
-	argv = append(argv, spec.Args...)
+	argv := imageArgv(cfg, spec)
 	if len(argv) == 0 {
 		return nil, errors.New("the image has no entrypoint or command")
 	}
@@ -100,6 +96,19 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	iso := isolation()
 	if wasm {
 		iso = "wasm"
+	}
+	// A Run with files (a Pod's volumes) gets its own copy of the image's
+	// filesystem, hard-linked from the shared one, with the files in it.
+	runRoot := ""
+	if len(spec.Files) > 0 && !wasm {
+		runRoot = filepath.Join(s.a.o.StateDir, "runs", s.run.UID, "rootfs")
+		if err := cloneTree(rootfs, runRoot); err != nil {
+			return nil, fmt.Errorf("copy the image's filesystem: %w", err)
+		}
+		if err := writeFiles(runRoot, spec.Files); err != nil {
+			return nil, err
+		}
+		rootfs = runRoot
 	}
 	// Inside a chroot or a wasm sandbox the rootfs is "/" and the volume is
 	// mounted at /unc-state; as a plain process both are host paths.
@@ -162,9 +171,13 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		// exec.Cmd with a path inside the new root: the kernel resolves
 		// it after the chroot.
 		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv}
-		if cleanup, err = enterRootfs(cmd, rootfs, volume, wd); err != nil {
+		if cleanup, err = enterRootfs(cmd, rootfs, volume, wd, spec.Hostname); err != nil {
 			return nil, err
 		}
+	}
+	if runRoot != "" {
+		unmount := cleanup
+		cleanup = func() { unmount(); _ = os.RemoveAll(runRoot) }
 	}
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = s.out, s.out
@@ -176,6 +189,114 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		return nil, err
 	}
 	return &imageProcess{execProcess: &execProcess{cmd: cmd}, volume: volume, cleanup: cleanup}, nil
+}
+
+// imageArgv is the command line of an image's process: the entrypoint
+// and Cmd of the image, with the Run's Command replacing the entrypoint
+// and Cmd and its Args following them (or, with ReplaceCmd, replacing Cmd
+// as the args of a Kubernetes container do).
+func imageArgv(cfg v1.Config, spec api.RunSpec) []string {
+	argv := append(append([]string{}, cfg.Entrypoint...), cfg.Cmd...)
+	switch {
+	case len(spec.Command) > 0:
+		argv = append([]string{}, spec.Command...)
+	case spec.ReplaceCmd && len(spec.Args) > 0:
+		argv = append([]string{}, cfg.Entrypoint...)
+	}
+	return append(argv, spec.Args...)
+}
+
+// cloneTree copies a directory tree with hard links for regular files
+// (a plain copy where links fail), so that files written into the copy
+// later do not change the original.
+func cloneTree(src, dst string) error {
+	_ = os.RemoveAll(dst)
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		t := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(t, info.Mode().Perm()|0o700)
+		case info.Mode()&os.ModeSymlink != 0:
+			l, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			if err := os.Symlink(l, t); err != nil && runtime.GOOS != "windows" {
+				return err
+			}
+			return nil
+		case info.Mode().IsRegular():
+			if os.Link(p, t) == nil {
+				return nil
+			}
+			return copyFile(p, t, info.Mode().Perm())
+		}
+		return nil // devices, sockets: not in images
+	})
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// writeFiles places a Run's files into its filesystem. A path that exists
+// is removed first: it may be a hard link into the shared image.
+func writeFiles(rootfs string, files []api.File) error {
+	for _, f := range files {
+		p := path.Clean("/" + f.Path)
+		if p == "/" {
+			continue
+		}
+		t := inRootfs(rootfs, p)
+		if f.Dir {
+			mode := os.FileMode(0o755)
+			if f.Mode != 0 {
+				mode = os.FileMode(f.Mode) & os.ModePerm
+			}
+			if err := os.MkdirAll(t, mode); err != nil {
+				return fmt.Errorf("file %s: %w", p, err)
+			}
+			_ = os.Chmod(t, mode)
+			continue
+		}
+		mode := os.FileMode(0o644)
+		if f.Mode != 0 {
+			mode = os.FileMode(f.Mode) & os.ModePerm
+		}
+		if err := os.MkdirAll(filepath.Dir(t), 0o755); err != nil {
+			return fmt.Errorf("file %s: %w", p, err)
+		}
+		_ = os.Remove(t)
+		if err := os.WriteFile(t, f.Data, mode); err != nil {
+			return fmt.Errorf("file %s: %w", p, err)
+		}
+		_ = os.Chmod(t, mode)
+	}
+	return nil
 }
 
 // imageProcess is a process started from an image, with its volume and

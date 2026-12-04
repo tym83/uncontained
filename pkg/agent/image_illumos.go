@@ -1,0 +1,67 @@
+package agent
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// As root on illumos the image driver runs a variant chrooted into the
+// unpacked image, with /dev and /devices loopback-mounted (the names in
+// /dev are links into /devices) and the host's resolver files. A zone
+// would isolate more, but installing one takes minutes and a package
+// repository; chroot keeps a Pod's start in seconds.
+func isolation() string {
+	if os.Geteuid() == 0 {
+		return "chroot"
+	}
+	return "process"
+}
+
+func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {
+	var mounted []string
+	cleanup := func() {
+		for i := len(mounted) - 1; i >= 0; i-- {
+			if exec.Command("/usr/sbin/umount", mounted[i]).Run() != nil {
+				_ = exec.Command("/usr/sbin/umount", "-f", mounted[i]).Run()
+			}
+		}
+	}
+	lofs := func(src, dst string) error {
+		dst = filepath.Join(rootfs, dst)
+		_ = exec.Command("/usr/sbin/umount", dst).Run() // left over from a crash
+		if err := os.MkdirAll(dst, 0o755); err != nil {
+			return err
+		}
+		if out, err := exec.Command("/usr/sbin/mount", "-F", "lofs", src, dst).CombinedOutput(); err != nil {
+			return fmt.Errorf("mount %s: %v: %s", dst, err, strings.TrimSpace(string(out)))
+		}
+		mounted = append(mounted, dst)
+		return nil
+	}
+	for _, d := range []string{"/devices", "/dev"} {
+		if err := lofs(d, d); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	if volume != "" {
+		if err := lofs(volume, "unc-state"); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
+	for _, f := range []string{"/etc/resolv.conf", "/etc/hosts", "/etc/nsswitch.conf"} {
+		if b, err := os.ReadFile(f); err == nil {
+			_ = os.MkdirAll(filepath.Join(rootfs, "etc"), 0o755)
+			_ = os.Remove(filepath.Join(rootfs, f))
+			_ = os.WriteFile(filepath.Join(rootfs, f), b, 0o644)
+		}
+	}
+	cmd.Dir = wd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Chroot: rootfs}
+	return cleanup, nil
+}
