@@ -645,12 +645,12 @@ every system by `images.yaml`; the node pulls the variant for its own OS.
 | OS | machine | node | isolation | Pod | logs | Service endpoint | exec |
 |---|---|---|---|---|---|---|---|
 | Linux | Debian 13 VM | kubelet, containerd | container | Running | yes | yes | yes |
-| FreeBSD | 15.0 VM | unc-node-provider | jail | Running | yes | yes | 501 |
-| illumos | OmniOS r151060 VM | unc-node-provider | chroot | Running | yes | yes | 501 |
-| OpenBSD | 8.0 VM | unc-node-provider | process | Running | yes | yes | 501 |
-| NetBSD | 10.1 VM | unc-node-provider | process | Running | yes | yes | 501 |
-| macOS | GitHub runner, arm64 | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
-| Windows | GitHub runner, Server | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
+| FreeBSD | 15.0 VM | unc-node-provider | jail | Running | yes | yes | yes |
+| illumos | OmniOS r151060 VM | unc-node-provider | chroot | Running | yes | yes | yes |
+| OpenBSD | 8.0 VM | unc-node-provider | process | Running | yes | yes | yes |
+| NetBSD | 10.1 VM | unc-node-provider | process | Running | yes | yes | yes |
+| macOS | GitHub runner, arm64 | unc-node-provider | process | Running | yes | not reachable from the stand | yes |
+| Windows | GitHub runner, Server | unc-node-provider | process | Running | yes | not reachable from the stand | yes |
 
 The Service check: a Service whose selector matches Pods on Linux,
 FreeBSD, illumos, OpenBSD and NetBSD gets one EndpointSlice with five
@@ -674,18 +674,19 @@ The upstream e2e tests use agnhost and busybox images, which have no
 FreeBSD or illumos builds, so the full suite cannot run on these Nodes.
 `hack/pods-check.sh` mirrors the applicable tests of `test/e2e/common/node`
 with `unc-hello` (`-once`, `-env`, `-cat`, the last reading paths below
-`$UNC_ROOTFS` when it is set) and runs them on each OS, Linux included as
+`$UNC_ROOTFS` when it is set, and `-exit`, `-tty`, `-access-log` for the
+streams) and runs them on each OS, Linux included as
 the reference:
 
-| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| freebsd | provider, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| openbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| netbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| darwin | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| windows | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| freebsd | provider, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| openbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| netbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| darwin | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| windows | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 
 The checks are: a Pod runs to completion (`run`); a failing container
 fails the Pod with its exit code (`fail`); `kubectl logs` (`logs`); a
@@ -693,7 +694,23 @@ ConfigMap and a Secret as environment variables (`env-cm`, `env-sec`);
 the downward API as environment: pod name, namespace, pod IP, node name
 (`env-dw`); composed variables `$(A)-$(B)` (`expand`); a ConfigMap, a
 Secret and the downward API (pod name, labels) as volumes (`vol-cm`,
-`vol-sec`, `vol-dw`); and deleting a Pod (`delete`).
+`vol-sec`, `vol-dw`); and deleting a Pod (`delete`). The kubelet streams
+are checked against a serving Pod per OS: `kubectl exec` without a
+terminal returns the output and the exit code 3 of `/unc-hello -exit 3`
+(`exec`); `kubectl exec -it` runs `/unc-hello -tty`, which reports a
+terminal on stdin and stdout (`exec-tty`); `kubectl port-forward` to port
+8080 answers an HTTP request (`port-fwd`); and `kubectl attach` shows the
+request in the main process's log (`attach`).
+
+Before the tunnel, the provider answered these four with 501 on every
+system but Linux (the same stand, the provider of the previous version):
+
+| OS | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|
+| linux | PASS | PASS | PASS | PASS |
+| freebsd, illumos, openbsd, netbsd, darwin, windows | FAIL (501) | FAIL (501) | FAIL (501) | FAIL (501) |
+
+The remaining eleven checks passed before as they do now.
 
 With zones the script gained two checks: `limits`, a Pod with CPU and
 memory limits runs to completion (on illumos in a capped zone), and `iso`,
@@ -720,13 +737,18 @@ with chroot it is the machine's:
 - **Pods on every OS** (`16-pods-on-every-os`): `kubectl run` with a node
   selector per OS, the Pods Ready on every system, their logs, a Service
   answered by five systems, and `kubectl exec` refused with the provider's
-  501.
+  501 (recorded before the tunnel).
 - **Zones on illumos** (`16b-illumos-zones`): the illumos node with
   isolation `zone` and its pod CIDR, two replicas with limits and a Linux
   Pod Ready in 26 s, one zone per Pod cloned from the template with its
   VNIC, address and caps, both replicas listening on port 8080 of one
   machine, a Service answered by the Linux Pod and both zones, and the
   zones removed with their Pods.
+- **Exec everywhere** (`17-exec-everywhere`): the tunnel's APIService,
+  `kubectl exec` with its exit code on all seven systems, `exec -it` on a
+  pty and on a Windows pseudo console, stdin, the host's own programs next
+  to a process-isolated Pod, and `port-forward` and `attach` to the macOS
+  and Windows runners behind NAT.
 
 ## Upstreaming
 

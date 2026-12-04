@@ -312,12 +312,12 @@ AuthenticationConfiguration через `CORE_ARGS`.
 | ОС | машина | узел | изоляция | под | логи | точка Service | exec |
 |---|---|---|---|---|---|---|---|
 | Linux | Debian 13 ВМ | kubelet, containerd | контейнер | Running | да | да | да |
-| FreeBSD | 15.0 ВМ | unc-node-provider | jail | Running | да | да | 501 |
-| illumos | OmniOS r151060 ВМ | unc-node-provider | chroot | Running | да | да | 501 |
-| OpenBSD | 8.0 ВМ | unc-node-provider | process | Running | да | да | 501 |
-| NetBSD | 10.1 ВМ | unc-node-provider | process | Running | да | да | 501 |
-| macOS | раннер GitHub, arm64 | unc-node-provider | process | Running | да | недоступна со стенда | 501 |
-| Windows | раннер GitHub, Server | unc-node-provider | process | Running | да | недоступна со стенда | 501 |
+| FreeBSD | 15.0 ВМ | unc-node-provider | jail | Running | да | да | да |
+| illumos | OmniOS r151060 ВМ | unc-node-provider | chroot | Running | да | да | да |
+| OpenBSD | 8.0 ВМ | unc-node-provider | process | Running | да | да | да |
+| NetBSD | 10.1 ВМ | unc-node-provider | process | Running | да | да | да |
+| macOS | раннер GitHub, arm64 | unc-node-provider | process | Running | да | недоступна со стенда | да |
+| Windows | раннер GitHub, Server | unc-node-provider | process | Running | да | недоступна со стенда | да |
 
 Проверка Service: сервис, селектор которого выбирает поды на Linux,
 FreeBSD, illumos, OpenBSD и NetBSD, получает один EndpointSlice с пятью
@@ -341,18 +341,19 @@ chroot. Зоны проверялись позже на отдельном ст�
 сборок под FreeBSD и illumos, поэтому полный набор на этих узлах запустить
 нельзя. Скрипт `hack/pods-check.sh` повторяет применимые тесты из
 `test/e2e/common/node` с образом `unc-hello` (ключи `-once`, `-env` и
-`-cat`; последний читает пути внутри `$UNC_ROOTFS`, если переменная задана)
+`-cat`, причём последний читает пути внутри `$UNC_ROOTFS`, если переменная
+задана, а для потоков `-exit`, `-tty` и `-access-log`)
 и прогоняет их на каждой ОС, включая Linux в качестве эталона.
 
-| ОС | узел | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| freebsd | поставщик, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| openbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| netbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| darwin | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| windows | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| ОС | узел | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| freebsd | поставщик, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| openbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| netbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| darwin | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| windows | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 
 Проверяется следующее: под доходит до завершения (`run`); упавший
 контейнер переводит под в Failed со своим кодом выхода (`fail`);
@@ -361,7 +362,25 @@ chroot. Зоны проверялись позже на отдельном ст�
 через окружение имя пода, пространство имён, IP-адрес пода и имя узла
 (`env-dw`); составные переменные `$(A)-$(B)` раскрываются (`expand`);
 ConfigMap, Secret и downward API (имя пода и метки) подключаются как тома
-(`vol-cm`, `vol-sec`, `vol-dw`); под удаляется (`delete`).
+(`vol-cm`, `vol-sec`, `vol-dw`); под удаляется (`delete`). Потоки kubelet
+проверяются на отдельном поде с HTTP-сервером для каждой ОС:
+`kubectl exec` без терминала возвращает вывод и код выхода 3 команды
+`/unc-hello -exit 3` (`exec`); `kubectl exec -it` запускает
+`/unc-hello -tty`, которая сообщает, что её ввод и вывод подключены к
+терминалу (`exec-tty`); через `kubectl port-forward` на порт 8080 приходит
+ответ на HTTP-запрос (`port-fwd`); `kubectl attach` показывает этот запрос
+в журнале основного процесса (`attach`).
+
+До появления туннеля поставщик отвечал на эти четыре проверки кодом 501 на
+всех системах, кроме Linux; это проверено на том же стенде с поставщиком
+предыдущей версии.
+
+| ОС | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|
+| linux | PASS | PASS | PASS | PASS |
+| freebsd, illumos, openbsd, netbsd, darwin, windows | FAIL (501) | FAIL (501) | FAIL (501) | FAIL (501) |
+
+Остальные одиннадцать проверок проходили и раньше.
 
 Вместе с зонами в скрипте появились ещё две проверки. Проверка `limits`
 запускает под с лимитами CPU и памяти и ждёт его завершения (на illumos
@@ -389,10 +408,15 @@ ConfigMap, Secret и downward API (имя пода и метки) подключ
 `16-pods-on-every-os` показывает, как `kubectl run` с селектором узла
 запускает под на каждой ОС, как все поды становятся Ready и отдают логи,
 как на один сервис отвечают пять систем и как поставщик отклоняет
-`kubectl exec` с кодом 501. Запись `16b-illumos-zones` показывает узел illumos с
-изоляцией `zone` и его подсетью подов, затем две реплики с лимитами и под
-на Linux, которые становятся Ready за 26 секунд. Дальше видно, что для
-каждого пода из шаблона склонирована своя зона с VNIC, адресом и
-ограничениями, что обе реплики слушают порт 8080 на одной машине и что на
-сервис отвечают под на Linux и обе зоны. В конце зоны исчезают вместе со
-своими подами.
+`kubectl exec` с кодом 501 (запись сделана до появления туннеля). Запись
+`16b-illumos-zones` показывает узел illumos с изоляцией `zone` и его
+подсетью подов, затем две реплики с лимитами и под на Linux, которые
+становятся Ready за 26 секунд. Дальше видно, что для каждого пода из
+шаблона склонирована своя зона с VNIC, адресом и ограничениями, что обе
+реплики слушают порт 8080 на одной машине и что на сервис отвечают под на
+Linux и обе зоны. В конце зоны исчезают вместе со своими подами. Запись
+`17-exec-everywhere` показывает APIService туннеля, `kubectl exec` с кодом
+выхода на всех семи системах, `exec -it` на pty и на псевдоконсоли
+Windows, передачу стандартного ввода, программы самого хоста рядом с
+подом в изоляции `process`, а также `port-forward` и `attach` к раннерам
+macOS и Windows, которые стоят за NAT.
