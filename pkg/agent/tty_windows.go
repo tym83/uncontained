@@ -61,6 +61,11 @@ func (t *winTTY) start(cmd *exec.Cmd) error {
 	}
 	si := &windows.StartupInfoEx{ProcThreadAttributeList: attrs.List()}
 	si.Cb = uint32(unsafe.Sizeof(*si))
+	// Without this the child takes the agent's own standard handles (a
+	// log file, a pipe) instead of the pseudo console's: invalid handles
+	// make the console runtime give it the console's.
+	si.Flags |= windows.STARTF_USESTDHANDLES
+	si.StdInput, si.StdOutput, si.StdErr = windows.InvalidHandle, windows.InvalidHandle, windows.InvalidHandle
 	cmdline, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{cmd.Path}, cmd.Args[1:]...)))
 	if err != nil {
 		return err
