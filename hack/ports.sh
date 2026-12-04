@@ -75,6 +75,9 @@ diff_one() { # module@version [name]: refresh ports/<module>/<name>.patch
   tmp=$(mktemp -d)
   mkdir "$tmp/a" "$tmp/b"
   cp -R "$src/." "$tmp/a/"; chmod -R u+w "$tmp/a"
+  # The go.mod that copy() generates for a module without one is not part
+  # of any patch.
+  [ -f "$tmp/a/go.mod" ] || printf 'module %s\n\ngo 1.21\n' "${mv%@*}" > "$tmp/a/go.mod"
   # The base is the module with the module's other patches applied, so
   # each patch (one per system or topic) stays separate.
   for f in "$dir"/*.patch; do
