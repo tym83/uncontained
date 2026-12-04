@@ -48,11 +48,31 @@ jobs:
         t=${{ matrix.target }}; os=${t%/*}; arch=${t#*/}
         ext=; [ $os = windows ] && ext=.exe; [ $os = js ] && ext=.wasm
         out=uncontained-agent-$os-$arch$ext
+        # Patched dependencies for the systems upstream does not build for.
+        hack/ports.sh prepare >/dev/null; export GOWORK=$PWD/.ports/go.work
         CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o $out ./cmd/uncontained-agent
         echo "| $t | ok | $(stat -c %s $out) |" >> $GITHUB_STEP_SUMMARY
         echo "out=$out" >> $GITHUB_OUTPUT
     - uses: actions/upload-artifact@v4
       with: {name: "${{ steps.b.outputs.out }}", path: "${{ steps.b.outputs.out }}"}
+
+  apiserver-port:
+    # The control plane for the systems it reaches through ports/ patches.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - name: build
+      run: |
+        t=${{ matrix.target }}
+        hack/ports.sh prepare >/dev/null
+        GOWORK=$PWD/.ports/go.work GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 hack/build.sh out ./cmd/uncontained-apiserver
+        echo "| $t | $(stat -c %s out/uncontained-apiserver) bytes |" >> $GITHUB_STEP_SUMMARY
 
   apiserver-cross:
     # Slow (a full Kubernetes build per target) and informative only.

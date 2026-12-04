@@ -1,0 +1,26 @@
+diff --git a/daemon/sdnotify_other.go b/daemon/sdnotify_other.go
+index d630949..eabaae2 100644
+--- a/daemon/sdnotify_other.go
++++ b/daemon/sdnotify_other.go
+@@ -12,7 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build !unix
++//go:build !unix || netbsd
+ 
+ package daemon
+ 
+diff --git a/daemon/sdnotify_unix.go b/daemon/sdnotify_unix.go
+index bdbe6b0..b8c89c5 100644
+--- a/daemon/sdnotify_unix.go
++++ b/daemon/sdnotify_unix.go
+@@ -12,7 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build unix
++//go:build unix && !netbsd
+ 
+ package daemon
+ 

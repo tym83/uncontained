@@ -14,6 +14,7 @@ jobs:
       with: {go-version-file: go.mod}
     - name: agents for every target
       run: |
+        hack/ports.sh prepare >/dev/null; export GOWORK=$PWD/.ports/go.work
         for t in linux/amd64 linux/arm64 linux/riscv64 darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 \
                  freebsd/amd64 openbsd/amd64 netbsd/amd64 illumos/amd64 plan9/amd64 plan9/386 js/wasm; do
           os=${t%/*}; arch=${t#*/}; ext=; [ $os = windows ] && ext=.exe; [ $os = js ] && ext=.wasm
@@ -23,7 +24,8 @@ jobs:
         done
     - name: control plane and kubectl plugin
       run: |
-        for t in linux/amd64 linux/arm64; do
+        hack/ports.sh prepare >/dev/null; export GOWORK=$PWD/.ports/go.work
+        for t in linux/amd64 linux/arm64 freebsd/amd64 openbsd/amd64 netbsd/amd64 illumos/amd64; do
           GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 VERSION=$GITHUB_REF_NAME hack/build.sh out/$t ./cmd/uncontained-apiserver
           mv out/$t/uncontained-apiserver dist/uncontained-apiserver-${t%/*}-${t#*/}
         done

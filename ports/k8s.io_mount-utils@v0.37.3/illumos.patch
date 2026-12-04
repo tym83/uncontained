@@ -1,0 +1,21 @@
+diff --git a/mount_helper_unix.go b/mount_helper_unix.go
+index 8b2a4d6..c1a45e8 100644
+--- a/mount_helper_unix.go
++++ b/mount_helper_unix.go
+@@ -191,7 +191,7 @@ func PathExists(path string) (bool, error) {
+ 	if err == nil {
+ 		return true, nil
+ 	} else if errors.Is(err, fs.ErrNotExist) {
+-		err = syscall.Access(path, syscall.F_OK)
++		err = syscall.Access(path, fOK)
+ 		if err == nil {
+ 			// The access syscall says the file exists, the stat syscall says it
+ 			// doesn't. This was observed on CIFS when the path was removed at
+@@ -253,3 +253,7 @@ func readMountInfo(path string) ([]byte, error) {
+ 
+ 	return os.ReadFile(path)
+ }
++
++// fOK is F_OK of access(2), 0 on every system; syscall does not define it
++// on illumos.
++const fOK = 0
