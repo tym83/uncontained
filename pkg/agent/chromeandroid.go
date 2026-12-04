@@ -199,7 +199,7 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 	if err := helperErr(); err != nil {
 		fmt.Fprintf(s.out, "no checkpoints from this phone: %v\n", err)
 	}
-	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS, out: s.out}, nil
+	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS, out: s.out, opened: pages}, nil
 }
 
 // androidChrome stands for the user's Chrome: the agent does not own its
@@ -214,6 +214,8 @@ type androidChrome struct {
 	last    []byte
 	lastErr string
 	leaving bool
+	stopped bool
+	opened  []string // pages this Run opened, closed if it leaves before a checkpoint
 }
 
 // Leaving marks that the tabs move away: Stop closes them after saving.
@@ -231,6 +233,13 @@ func (p *androidChrome) Wait() (int, error) {
 
 // Checkpoint reads the tabs through the helper; without it there is none.
 func (p *androidChrome) Checkpoint() ([]byte, error) {
+	p.mu.Lock()
+	if p.stopped {
+		// The final state was saved by Stop; the tabs may be closed since.
+		defer p.mu.Unlock()
+		return p.last, nil
+	}
+	p.mu.Unlock()
 	b, err := cdpTabs(devtoolsClient(), "http://127.0.0.1", p.machine, p.os)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -254,7 +263,16 @@ func (p *androidChrome) Checkpoint() ([]byte, error) {
 func (p *androidChrome) Stop() {
 	_, _ = p.Checkpoint()
 	p.mu.Lock()
+	p.stopped = true
 	leaving, last := p.leaving, p.last
+	if last == nil && len(p.opened) > 0 {
+		// Leaving before the first checkpoint: close what this Run opened.
+		st := chromeState{}
+		for _, u := range p.opened {
+			st.Tabs = append(st.Tabs, chromeTab{URL: u})
+		}
+		last, _ = json.Marshal(st)
+	}
 	p.mu.Unlock()
 	if leaving && last != nil {
 		if n, err := closeTabs(devtoolsClient(), "http://127.0.0.1", last); err != nil {
