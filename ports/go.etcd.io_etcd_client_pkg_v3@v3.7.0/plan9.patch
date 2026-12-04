@@ -75,6 +75,73 @@ index fee6a7c..1c7e89d 100644
 +func isLocked(err error) bool {
 +	return strings.Contains(err.Error(), "locked")
 +}
+diff --git b/fileutil/preallocate_plan9.go b/fileutil/preallocate_plan9.go
+new file mode 100644
+index 0000000..b54db89
+--- /dev/null
++++ b/fileutil/preallocate_plan9.go
+@@ -0,0 +1,48 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package fileutil
++
++import "os"
++
++// preallocExtend grows f to sizeInBytes by writing zeros. Plan 9 has no
++// fallocate, and growing a file by wstat of its length is not enough:
++// hjfs keeps the old contents of the last block when a file is shortened,
++// so bytes that ZeroToEnd cut off reappear when it extends the file again.
++// Writing the zeros also allocates the blocks, which is what Preallocate
++// asks for. A smaller size truncates, as preallocExtendTrunc does.
++func preallocExtend(f *os.File, sizeInBytes int64) error {
++	fi, err := f.Stat()
++	if err != nil {
++		return err
++	}
++	size := fi.Size()
++	if sizeInBytes <= size {
++		return f.Truncate(sizeInBytes)
++	}
++	zeros := make([]byte, 64*1024)
++	for off := size; off < sizeInBytes; {
++		n := int64(len(zeros))
++		if sizeInBytes-off < n {
++			n = sizeInBytes - off
++		}
++		if _, err := f.WriteAt(zeros[:n], off); err != nil {
++			return err
++		}
++		off += n
++	}
++	return nil
++}
++
++func preallocFixed(f *os.File, sizeInBytes int64) error { return nil }
+diff --git a/fileutil/preallocate_unsupported.go b/fileutil/preallocate_unsupported.go
+index e7fd937..8c359af 100644
+--- a/fileutil/preallocate_unsupported.go
++++ b/fileutil/preallocate_unsupported.go
+@@ -12,7 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build !linux && !darwin
++//go:build !linux && !darwin && !plan9
+ 
+ package fileutil
+ 
 diff --git b/transport/sockopt_plan9.go b/transport/sockopt_plan9.go
 new file mode 100644
 index 0000000..8a41318
