@@ -124,6 +124,7 @@ jobs:
         api-level: 34
         target: google_apis
         arch: x86_64
+        profile: pixel_6
         disable-animations: true
         # Both parts run even if the first fails, so that one run shows both.
         script: |
