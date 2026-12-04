@@ -185,6 +185,14 @@ type androidChrome struct {
 	mu      sync.Mutex
 	last    []byte
 	lastErr string
+	leaving bool
+}
+
+// Leaving marks that the tabs move away: Stop closes them after saving.
+func (p *androidChrome) Leaving() {
+	p.mu.Lock()
+	p.leaving = true
+	p.mu.Unlock()
 }
 
 func (p *androidChrome) PID() int { return 0 }
@@ -212,8 +220,56 @@ func (p *androidChrome) Checkpoint() ([]byte, error) {
 	return p.last, nil
 }
 
-// Stop saves the tabs; Chrome stays open, as it is the user's browser.
+// Stop saves the tabs. Chrome stays open, as it is the user's browser;
+// when the Run moves away, the tabs it saved are closed here, so that they
+// are not left behind on the phone.
 func (p *androidChrome) Stop() {
 	_, _ = p.Checkpoint()
+	p.mu.Lock()
+	leaving, last := p.leaving, p.last
+	p.mu.Unlock()
+	if leaving && last != nil {
+		if n, err := closeTabs(devtoolsClient(), "http://127.0.0.1", last); err != nil {
+			fmt.Fprintf(p.out, "cannot close the moved tabs: %v\n", err)
+		} else {
+			fmt.Fprintf(p.out, "closed %d tabs that moved away\n", n)
+		}
+	}
 	p.once.Do(func() { close(p.done) })
+}
+
+// closeTabs closes the pages whose URLs are in the checkpoint.
+func closeTabs(c *http.Client, base string, checkpoint []byte) (int, error) {
+	var st chromeState
+	if err := json.Unmarshal(checkpoint, &st); err != nil {
+		return 0, err
+	}
+	moved := map[string]int{}
+	for _, t := range st.Tabs {
+		moved[t.URL]++
+	}
+	resp, err := c.Get(base + "/json/list")
+	if err != nil {
+		return 0, err
+	}
+	var targets []struct{ ID, Type, URL string }
+	err = json.NewDecoder(resp.Body).Decode(&targets)
+	resp.Body.Close()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, t := range targets {
+		if t.Type != "page" || moved[t.URL] == 0 {
+			continue
+		}
+		moved[t.URL]--
+		r, err := c.Get(base + "/json/close/" + t.ID)
+		if err != nil {
+			return n, err
+		}
+		r.Body.Close()
+		n++
+	}
+	return n, nil
 }

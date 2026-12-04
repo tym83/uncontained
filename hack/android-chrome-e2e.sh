@@ -105,12 +105,19 @@ adb logcat -d -s uncontained-agent:V uncontained:V > "$E/agent.log" || true
 kubectl get run chrome-0 -o yaml > "$E/run.yaml"
 adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi' > "$E/adbwifi.log" || true
 
-# Checks: the tabs went to the phone and came back, plus the one opened there.
+# Checks: the tabs went to the phone and came back, plus the one opened
+# there, without duplicates, and they no longer stay open on the phone.
+adb forward tcp:19222 localabstract:chrome_devtools_remote
 python3 - "$W" "$E" <<'PY'
 import json, sys, urllib.request
 W, E = sys.argv[1:]
 port = open(f"{W}/runner/apps/chrome/chrome/DevToolsActivePort").readline().strip()
-urls = {t["url"] for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list")) if t["type"] == "page"}
+pages = [t["url"] for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list")) if t["type"] == "page"]
+urls = set(pages)
+phone = [t["url"] for t in json.load(urllib.request.urlopen("http://127.0.0.1:19222/json/list")) if t["type"] == "page" and t["url"].startswith("http")]
+print("phone tabs after the move back:", phone)
+assert not phone, f"tabs left behind on the phone: {phone}"
+assert len(pages) == len(urls), f"duplicate tabs on the runner: {pages}"
 want = ["cozystack.io", "kubernetes.io/docs/concepts/architecture", "github.com/tym83/uncontained", "go.dev"]
 hist = open(f"{E}/run.yaml").read()
 missing = [w for w in want if not any(w in u for u in urls)]

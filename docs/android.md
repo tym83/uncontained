@@ -86,7 +86,9 @@ again, the capability reads `app:google-chrome@<major>;restore-only`, the
 Machine has the condition `ChromeDevTools=False`, and the app shows that
 tabs can be restored but not saved, with a **Re-pair** button. In that
 state the phone still receives tabs but sends no checkpoints, so a later
-move starts from the tabs it was given.
+move starts from the tabs it was given. Chrome itself is never closed, as
+it is the user's browser: when the Run moves away, the agent saves the
+tabs and closes only them.
 
 ### Setting it up on a phone
 
@@ -117,14 +119,14 @@ The `chrome` job of `.github/workflows/android.yaml` boots an Android 14
 emulator with Google APIs, which includes Chrome. `hack/android-pairing-test.sh`
 turns on Wireless debugging, reads the pairing code and port from the
 screen and runs the `pkg/adb` tests on the emulator against its real
-adbd: pairing succeeds, a command run through the new connection reports
-`uid=2000(shell)`, and a stream to Chrome's DevTools socket returns
-Chrome's version.
+adbd: pairing succeeds, and a command run through the new connection
+reports `uid=2000(shell)`.
 `hack/android-chrome-e2e.sh` then pairs the app the same way, passing the
 code it reads from the screen to the app as a user would type it, and
 moves Chrome from headless Chrome on the Linux runner to the emulator and
 back. It checks that the runner ends with the original tabs plus one
-opened by hand on the emulator. The recording is
+opened by hand on the emulator, with no duplicates, and that none of
+these tabs stay open on the emulator. The recording is
 `docs/casts/10b-chrome-android`.
 
 ## Recording the phone

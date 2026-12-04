@@ -394,6 +394,9 @@ func (s *supervisor) stop(release bool) {
 	proc, cancel := s.proc, s.cancel
 	s.mu.Unlock()
 	if proc != nil {
+		if l, ok := proc.(leaver); ok && release {
+			l.Leaving()
+		}
 		proc.Stop()
 	} else if cancel != nil {
 		cancel()
@@ -464,3 +467,7 @@ func (r *ring) version() int64 {
 	defer r.mu.Unlock()
 	return r.ver
 }
+
+// leaver is a process that behaves differently when its Run leaves the
+// machine (it moves away or is deleted) than when the agent stops.
+type leaver interface{ Leaving() }
