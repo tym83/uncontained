@@ -1,0 +1,344 @@
+name: images
+# Builds the multi-OS images (unc-hello, Caddy, py-hello) natively for every
+# target, assembles one OCI index per image in ghcr.io/tym83/unc-*, then
+# pulls and runs each variant on a host of its own OS. Artifacts travel as
+# tarballs because upload-artifact drops the executable bit.
+on:
+  push:
+    branches: [main]
+    paths: [images/**, tools/**, .github/workflows/images.yaml]
+  pull_request:
+    paths: [images/**, tools/**, .github/workflows/images.yaml]
+  workflow_dispatch:
+permissions: {contents: read}
+env:
+  CADDY_VERSION: v2.11.9
+
+jobs:
+  unc:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache-dependency-path: tools/go.sum}
+    - name: vet and build unc for every check host
+      working-directory: tools
+      run: |
+        go vet ./...
+        go test ./...
+        mkdir -p ../unc-bin
+        for t in linux/amd64 linux/arm64 darwin/arm64 windows/amd64 freebsd/amd64 illumos/amd64; do
+          os=${t%/*} arch=${t#*/} ext=; [ $os = windows ] && ext=.exe
+          CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -ldflags "-s -w" -o ../unc-bin/unc-$os-$arch$ext ./cmd/unc
+        done
+        ls -l ../unc-bin
+        tar -cf ../unc-bin.tar -C .. unc-bin
+    - uses: actions/upload-artifact@v4
+      with: {name: unc-bin, path: unc-bin.tar}
+
+  hello:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/arm64, windows/amd64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64, plan9/amd64, wasip1/wasm]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache: false}
+    - name: build
+      run: |
+        VERSION=${GITHUB_SHA::7} images/scripts/go-variant.sh unc-hello ${{ matrix.target }} out images/unc-hello . unc-hello
+    - name: pack
+      id: p
+      run: |
+        n=$(echo ${{ matrix.target }} | tr / -)
+        tar -cf variant-unc-hello-$n.tar out
+        echo "n=$n" >> $GITHUB_OUTPUT
+    - uses: actions/upload-artifact@v4
+      with: {name: "variant-unc-hello-${{ steps.p.outputs.n }}", path: "variant-unc-hello-${{ steps.p.outputs.n }}.tar"}
+
+  caddy:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux/amd64, linux/arm64, darwin/arm64, windows/amd64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64, plan9/amd64, wasip1/wasm]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache: false}
+    - name: fetch Caddy ${{ env.CADDY_VERSION }}
+      run: |
+        git clone -q --depth 1 -b $CADDY_VERSION https://github.com/caddyserver/caddy caddy-src
+        (cd caddy-src && go mod download)
+    - name: build
+      env:
+        ENTRY_ARGS: '["run","--config","etc/caddy/Caddyfile","--adapter","caddyfile"]'
+      run: |
+        VERSION=$CADDY_VERSION images/scripts/go-variant.sh caddy ${{ matrix.target }} out caddy-src ./cmd/caddy caddy images/caddy
+    - name: pack
+      id: p
+      run: |
+        n=$(echo ${{ matrix.target }} | tr / -)
+        tar -cf variant-caddy-$n.tar out
+        echo "n=$n" >> $GITHUB_OUTPUT
+    - uses: actions/upload-artifact@v4
+      with: {name: "variant-caddy-${{ steps.p.outputs.n }}", path: "variant-caddy-${{ steps.p.outputs.n }}.tar"}
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: lay out interpreter variants
+      run: |
+        mkdir -p out
+        images/scripts/python-variants.sh out
+        tar -cf variant-py-hello-portable.tar out
+    - uses: actions/upload-artifact@v4
+      with: {name: variant-py-hello-portable, path: variant-py-hello-portable.tar}
+
+  python-freebsd:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: pack the system CPython in FreeBSD 14.3
+      uses: vmactions/freebsd-vm@v1
+      with:
+        release: "14.3"
+        usesh: true
+        prepare: pkg install -y python3
+        run: |
+          py=$(ls /usr/local/bin/ | grep -E '^python3\.[0-9]+$' | head -1)
+          sh images/scripts/python-native-pack.sh "$PWD/out" freebsd amd64 /usr/local/bin/$py /usr/local
+          tar -cf variant-py-hello-freebsd.tar out
+    - uses: actions/upload-artifact@v4
+      with: {name: variant-py-hello-freebsd, path: variant-py-hello-freebsd.tar}
+
+  python-openbsd:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: pack the system CPython in OpenBSD
+      uses: vmactions/openbsd-vm@v1
+      with:
+        usesh: true
+        prepare: pkg_add -I python%3 gtar--
+        run: |
+          py=$(ls /usr/local/bin/ | grep -E '^python3\.[0-9]+$' | head -1)
+          TAR=gtar sh images/scripts/python-native-pack.sh "$PWD/out" openbsd amd64 /usr/local/bin/$py /usr/local
+          tar -cf variant-py-hello-openbsd.tar out
+    - uses: actions/upload-artifact@v4
+      with: {name: variant-py-hello-openbsd, path: variant-py-hello-openbsd.tar}
+
+  python-netbsd:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: pack the system CPython in NetBSD
+      uses: vmactions/netbsd-vm@v1
+      with:
+        usesh: true
+        prepare: /usr/sbin/pkg_add python313 || pkgin -y install python313
+        run: |
+          py=$(ls /usr/pkg/bin/ | grep -E '^python3\.[0-9]+$' | head -1)
+          sh images/scripts/python-native-pack.sh "$PWD/out" netbsd amd64 /usr/pkg/bin/$py /usr/pkg
+          tar -cf variant-py-hello-netbsd.tar out
+    - uses: actions/upload-artifact@v4
+      with: {name: variant-py-hello-netbsd, path: variant-py-hello-netbsd.tar}
+
+  python-omnios:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: pack the system CPython in OmniOS
+      uses: vmactions/omnios-vm@v1
+      with:
+        usesh: true
+        prepare: |
+          pkg install runtime/python-313 archiver/gnu-tar || pkg install runtime/python-312 archiver/gnu-tar || true
+        run: |
+          ls -l /usr/bin/python3* || true
+          py=$(ls /usr/bin/python3.[0-9]* | grep -v config | tail -1)
+          TAR=gtar sh images/scripts/python-native-pack.sh "$PWD/out" illumos amd64 $py /usr
+          tar -cf variant-py-hello-illumos.tar out
+    - uses: actions/upload-artifact@v4
+      with: {name: variant-py-hello-illumos, path: variant-py-hello-illumos.tar}
+
+  assemble:
+    needs: [unc, hello, caddy, python, python-freebsd, python-openbsd, python-netbsd, python-omnios]
+    if: ${{ !cancelled() && needs.unc.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    outputs:
+      tag: ${{ steps.t.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache-dependency-path: tools/go.sum}
+    - uses: actions/download-artifact@v4
+      with: {path: dl}
+    - name: unpack
+      run: |
+        for t in dl/*/*.tar; do tar -xf $t; done
+        ls out unc-bin
+        go install github.com/google/go-containerregistry/cmd/crane@v0.20.6
+    - uses: docker/login-action@v3
+      with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+    - name: build results
+      run: |
+        {
+          echo "## Native builds"
+          echo
+          echo "| image | platform | built | seconds | size | error |"
+          echo "|---|---|---|---|---|---|"
+          cat out/results-*.jsonl | jq -r '"| \(.image) | \(.platform) | \(.ok) | \(.seconds) | \(.size // "") | \((.error // "") | gsub("\n";" ") | .[0:200]) |"'
+        } >> $GITHUB_STEP_SUMMARY
+        cat out/results-*.jsonl > build-results.jsonl
+    - name: assemble and push
+      id: t
+      run: |
+        tag=sha-${GITHUB_SHA::7}
+        echo "tag=$tag" >> $GITHUB_OUTPUT
+        for img in unc-hello caddy py-hello; do
+          ref=ghcr.io/tym83/unc-$img:$tag
+          [ $img = unc-hello ] && ref=ghcr.io/tym83/unc-hello:$tag
+          # ghcr may refuse the first manifests of a package it is still creating: retry
+          for try in 1 2 3; do
+            unc-bin/unc-linux-amd64 image assemble --in out/$img --ref $ref \
+              --annotation org.opencontainers.image.source=https://github.com/tym83/uncontained \
+              --annotation org.opencontainers.image.revision=$GITHUB_SHA \
+              --report report-$img.json && break
+            [ $try = 3 ] && exit 1
+            sleep 20
+          done
+          jq -r '"### \(.ref)\n\nIndex digest `\(.digest)`; \(.totalLayers) distinct layers, \(.sharedLayers|length) shared between variants; push \(.pushSeconds|.*10|round/10) s.\n\n| platform | size | own layers | build s |\n|---|---|---|---|\n" + ([.variants[] | "| \(.platform) | \(.size) | \(.ownSize) | \(.buildSeconds // 0) |"] | join("\n"))' report-$img.json >> $GITHUB_STEP_SUMMARY
+          { echo; echo "\`crane manifest $ref\`"; echo '```json'; crane manifest $ref | jq .; echo '```'; } >> $GITHUB_STEP_SUMMARY
+        done
+    - uses: actions/upload-artifact@v4
+      with: {name: reports, path: "report-*.json\nbuild-results.jsonl"}
+
+  smoke:
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
+    permissions: {contents: read, packages: read}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {runner: ubuntu-latest, unc: unc-linux-amd64, py: false, wasm: true}
+        - {runner: ubuntu-24.04-arm, unc: unc-linux-arm64, py: false, wasm: false}
+        - {runner: macos-latest, unc: unc-darwin-arm64, py: true, wasm: false}
+        - {runner: windows-2022, unc: unc-windows-amd64.exe, py: true, wasm: false}
+    runs-on: ${{ matrix.runner }}
+    defaults: {run: {shell: bash}}
+    env:
+      TAG: ${{ needs.assemble.outputs.tag }}
+      RESULTS: ${{ github.workspace }}/smoke-${{ matrix.runner }}.jsonl
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: registry auth for unc
+      env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        tar -xf unc-bin.tar
+        mkdir -p ~/.docker
+        a=$(printf '%s:%s' "$GITHUB_ACTOR" "$TOKEN" | base64 | tr -d '\n')
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$a" > ~/.docker/config.json
+        echo "| image | platform | host | ok | time | answer |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+    - name: run the images natively
+      env:
+        UNC_MACHINE: ${{ matrix.runner }}
+        UNC_ISOLATION: process
+      run: |
+        unc=unc-bin/${{ matrix.unc }}
+        s=images/scripts/smoke.sh
+        fail=0
+        sh $s $unc ghcr.io/tym83/unc-hello:$TAG once || fail=1
+        PORT=18081 sh $s $unc ghcr.io/tym83/unc-caddy:$TAG http || fail=1
+        if [ ${{ matrix.py }} = true ]; then
+          ARGS=--once sh $s $unc ghcr.io/tym83/unc-py-hello:$TAG once || fail=1
+        fi
+        if [ ${{ matrix.wasm }} = true ]; then
+          sh $s $unc ghcr.io/tym83/unc-hello:$TAG once wasip1/wasm || fail=1
+          ARGS=--once sh $s $unc ghcr.io/tym83/unc-py-hello:$TAG once wasip1/wasm || fail=1
+          sh $s $unc ghcr.io/tym83/unc-caddy:$TAG once wasip1/wasm || echo "caddy has no wasip1 build (expected)"
+        fi
+        exit $fail
+    - name: the same index through docker (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u $GITHUB_ACTOR --password-stdin
+        docker run --rm ghcr.io/tym83/unc-hello:$TAG -once
+        docker run --rm -e PORT=18082 -p 18082:18082 -d --name py ghcr.io/tym83/unc-py-hello:$TAG
+        for i in $(seq 30); do curl -fsS localhost:18082/ && break; sleep 1; done
+        docker rm -f py
+    - name: the same index through docker (Windows, process isolation)
+      if: runner.os == 'Windows'
+      run: |
+        echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u $GITHUB_ACTOR --password-stdin
+        docker run --rm --isolation=process ghcr.io/tym83/unc-hello:$TAG -once
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "smoke-${{ matrix.runner }}", path: "smoke-*.jsonl*"}
+
+  smoke-vm:
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
+    permissions: {contents: read, packages: read}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [freebsd, omnios]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.assemble.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: prepare
+      env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        tar -xf unc-bin.tar
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GITHUB_ACTOR" "$TOKEN" | base64 -w0)" > docker-config.json
+        cat > vm-smoke.sh <<'SH'
+        set -u
+        mkdir -p $HOME/.docker && cp docker-config.json $HOME/.docker/config.json
+        export UNC_MACHINE=$1 UNC_ISOLATION=process RESULTS=$PWD/smoke-$1.jsonl
+        unc=unc-bin/$2
+        fail=0
+        sh images/scripts/smoke.sh $unc ghcr.io/tym83/unc-hello:$TAG once || fail=1
+        PORT=18081 sh images/scripts/smoke.sh $unc ghcr.io/tym83/unc-caddy:$TAG http || fail=1
+        ARGS=--once sh images/scripts/smoke.sh $unc ghcr.io/tym83/unc-py-hello:$TAG once || fail=1
+        rm -f $HOME/.docker/config.json
+        exit $fail
+        SH
+    - name: FreeBSD 14.3
+      if: matrix.os == 'freebsd'
+      uses: vmactions/freebsd-vm@v1
+      with:
+        release: "14.3"
+        usesh: true
+        envs: TAG
+        prepare: pkg install -y curl
+        run: TAG=$TAG sh vm-smoke.sh freebsd-14.3 unc-freebsd-amd64
+    - name: OmniOS
+      if: matrix.os == 'omnios'
+      uses: vmactions/omnios-vm@v1
+      with:
+        usesh: true
+        envs: TAG
+        run: TAG=$TAG sh vm-smoke.sh omnios unc-illumos-amd64
+    - name: summary
+      if: always()
+      run: |
+        rm -f docker-config.json
+        echo "| image | platform | host | ok | time | answer |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+        jq -r '"| \(.ref | split("/") | last) | \(.platform) | \(.host) | \(.ok) | \(.seconds)s | \(.answer[0:120]) |"' smoke-*.jsonl >> $GITHUB_STEP_SUMMARY || true
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "smoke-${{ matrix.os }}", path: "smoke-*.jsonl*"}

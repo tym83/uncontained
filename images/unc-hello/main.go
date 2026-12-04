@@ -1,0 +1,225 @@
+// unc-hello is a tiny HTTP service that answers with the operating system,
+// architecture and host it runs on, and with the machine and isolation kind
+// the uncontained agent passes in UNC_MACHINE and UNC_ISOLATION.
+//
+// It uses only the standard library so that it builds for every GOOS the
+// uncontained images cover, including plan9 and wasip1.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// version is set with -ldflags "-X main.version=...".
+var version = "dev"
+
+type answer struct {
+	Service   string `json:"service"`
+	Version   string `json:"version"`
+	OS        string `json:"os"`
+	Arch      string `json:"arch"`
+	Hostname  string `json:"hostname"`
+	Machine   string `json:"machine,omitempty"`
+	Isolation string `json:"isolation,omitempty"`
+	Run       string `json:"run,omitempty"`
+	GoVersion string `json:"goVersion"`
+	PID       int    `json:"pid"`
+	Uptime    string `json:"uptime"`
+}
+
+var started = time.Now()
+
+func current() answer {
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown (" + err.Error() + ")"
+	}
+	return answer{
+		Service:   "unc-hello",
+		Version:   version,
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+		Hostname:  host,
+		Machine:   os.Getenv("UNC_MACHINE"),
+		Isolation: os.Getenv("UNC_ISOLATION"),
+		Run:       os.Getenv("UNC_RUN"),
+		GoVersion: runtime.Version(),
+		PID:       os.Getpid(),
+		Uptime:    time.Since(started).Round(time.Second).String(),
+	}
+}
+
+func (a answer) text() string {
+	s := fmt.Sprintf("unc-hello %s: %s/%s on %s", a.Version, a.OS, a.Arch, a.Hostname)
+	if a.Machine != "" {
+		s += " machine=" + a.Machine
+	}
+	if a.Isolation != "" {
+		s += " isolation=" + a.Isolation
+	}
+	return s + "\n"
+}
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	a := current()
+	if r.URL.Query().Has("json") || r.Header.Get("Accept") == "application/json" {
+		w.Header().Set("Content-Type", "application/json")
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(a)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(w, a.text())
+}
+
+// The counter is the service's state: a number in $UNC_STATE/count (the
+// volume the uncontained agent packs into the Run's checkpoint and restores
+// on the next machine), written through a temporary file so that a stop at
+// any moment leaves either the old or the new value.
+var countMu sync.Mutex
+
+func stateFile() string {
+	if d := os.Getenv("UNC_STATE"); d != "" {
+		return filepath.Join(d, "count")
+	}
+	return ""
+}
+
+func readCount() int {
+	b, err := os.ReadFile(stateFile())
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	return n
+}
+
+func bump() (int, error) {
+	countMu.Lock()
+	defer countMu.Unlock()
+	f := stateFile()
+	if f == "" {
+		return 0, fmt.Errorf("UNC_STATE is not set")
+	}
+	n := readCount() + 1
+	tmp := f + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(n)+"\n"), 0o644); err != nil {
+		return 0, err
+	}
+	return n, os.Rename(tmp, f)
+}
+
+func countHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	if r.Method == http.MethodGet && r.URL.Query().Has("peek") {
+		fmt.Fprintf(w, "count=%d %s/%s machine=%s\n", readCount(), runtime.GOOS, runtime.GOARCH, os.Getenv("UNC_MACHINE"))
+		return
+	}
+	n, err := bump()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	fmt.Fprintf(w, "count=%d %s/%s machine=%s\n", n, runtime.GOOS, runtime.GOARCH, os.Getenv("UNC_MACHINE"))
+}
+
+func main() {
+	addr := ":8080"
+	if p := os.Getenv("PORT"); p != "" {
+		addr = ":" + p
+	}
+	if l := os.Getenv("UNC_LISTEN"); l != "" {
+		addr = l
+	}
+	flag.StringVar(&addr, "listen", addr, "address to listen on")
+	once := flag.Bool("once", false, "print the answer to stdout and exit instead of serving HTTP")
+	asJSON := flag.Bool("json", false, "with -once, print JSON")
+	count := flag.Bool("count", false, "with -once, increment the counter in $UNC_STATE and print it")
+	tick := flag.Duration("tick", 0, "while serving, also increment the counter every interval and log it")
+	bench := flag.Int("bench", 0, "count the primes below N by trial division, print the time and exit (a CPU workload)")
+	flag.Parse()
+
+	if *bench > 0 {
+		t := time.Now()
+		n := primes(*bench)
+		fmt.Printf("bench primes<%d=%d in %.3f s %s/%s\n", *bench, n, time.Since(t).Seconds(), runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
+	if *count {
+		n, err := bump()
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("count=%d %s/%s machine=%s\n", n, runtime.GOOS, runtime.GOARCH, os.Getenv("UNC_MACHINE"))
+		return
+	}
+	if *once || !canListen {
+		a := current()
+		if *asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(a)
+		} else {
+			fmt.Print(a.text())
+		}
+		return
+	}
+
+	ln, err := listen(addr)
+	if err != nil {
+		log.Fatalf("listen %s: %v", addr, err)
+	}
+	log.Printf("unc-hello %s serving on %s (%s/%s)", version, ln.Addr(), runtime.GOOS, runtime.GOARCH)
+	if stateFile() != "" {
+		log.Printf("state %s: count=%d", stateFile(), readCount())
+	}
+	if *tick > 0 {
+		go func() {
+			for range time.Tick(*tick) {
+				if n, err := bump(); err == nil {
+					log.Printf("count=%d %s/%s machine=%s", n, runtime.GOOS, runtime.GOARCH, os.Getenv("UNC_MACHINE"))
+				}
+			}
+		}()
+	}
+	http.HandleFunc("/", handler)
+	http.HandleFunc("/count", countHandler)
+	http.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
+	log.Fatal(http.Serve(ln, nil))
+}
+
+// listenTCP is the default listener for every GOOS with sockets.
+func listenTCP(addr string) (net.Listener, error) { return net.Listen("tcp", addr) }
+
+// primes counts the primes below n by trial division: integer arithmetic
+// and branches only, so the time measures how fast the CPU runs the code.
+func primes(n int) int {
+	c := 0
+	for i := 2; i < n; i++ {
+		p := true
+		for d := 2; d*d <= i; d++ {
+			if i%d == 0 {
+				p = false
+				break
+			}
+		}
+		if p {
+			c++
+		}
+	}
+	return c
+}

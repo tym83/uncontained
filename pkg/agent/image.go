@@ -45,14 +45,30 @@ func (imageDriver) Capabilities(a *Agent) []string {
 	if !execSupported || a.o.DisableExec {
 		return nil
 	}
-	return []string{"container:" + runtime.GOOS + "/" + runtime.GOARCH + ";isolation=process"}
+	return []string{"container:" + imageOS() + "/" + runtime.GOARCH + ";isolation=" + isolation()}
 }
 func (imageDriver) Accepts(spec api.RunSpec) bool { return spec.Image != "" }
+
+// imageOS is the OS whose image variants this machine runs: Android runs
+// the Linux ones (statically linked programs work; glibc ones need its
+// loader, which Android does not have).
+func imageOS() string {
+	if runtime.GOOS == "android" {
+		return "linux"
+	}
+	return runtime.GOOS
+}
+
 func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, restore []byte) (process, error) {
 	if !execSupported || s.a.o.DisableExec {
 		return nil, errors.New("processes are not available on this machine")
 	}
-	rootfs, cfg, digest, err := pullImage(ctx, s.a.o.StateDir, spec.Image, s.out)
+	wasm := strings.HasSuffix(spec.Platform, ";wasm")
+	plat := v1.Platform{OS: imageOS(), Architecture: runtime.GOARCH}
+	if wasm {
+		plat = v1.Platform{OS: "wasip1", Architecture: "wasm"}
+	}
+	rootfs, cfg, digest, err := pullImage(ctx, s.a.o.StateDir, spec.Image, plat, s.out)
 	if err != nil {
 		return nil, err
 	}
@@ -64,40 +80,145 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	if len(argv) == 0 {
 		return nil, errors.New("the image has no entrypoint or command")
 	}
-	sub := func(v string) string { return strings.ReplaceAll(v, "${UNC_ROOTFS}", rootfs) }
+
+	// The volume: a directory the process sees as $UNC_STATE, carried in
+	// the Run's checkpoint from machine to machine.
+	volume := ""
+	if spec.State != nil && spec.State.Adapter == api.AdapterVolume {
+		volume = filepath.Join(s.a.o.StateDir, "runs", s.run.UID, "volume")
+		_ = os.RemoveAll(volume)
+		if err := os.MkdirAll(volume, 0o755); err != nil {
+			return nil, err
+		}
+		if restore != nil {
+			if err := unpackVolume(restore, volume); err != nil {
+				return nil, fmt.Errorf("restore volume: %w", err)
+			}
+		}
+	}
+
+	iso := isolation()
+	if wasm {
+		iso = "wasm"
+	}
+	// Inside a chroot or a wasm sandbox the rootfs is "/" and the volume is
+	// mounted at /unc-state; as a plain process both are host paths.
+	rootRef, stateRef := rootfs, volume
+	if iso != "process" {
+		rootRef, stateRef = "", "/unc-state"
+		if volume == "" {
+			stateRef = ""
+		}
+	}
+	sub := func(v string) string {
+		return strings.ReplaceAll(strings.ReplaceAll(v, "${UNC_ROOTFS}", rootRef), "${UNC_STATE}", stateRef)
+	}
 	for i := range argv {
 		argv[i] = sub(argv[i])
 	}
-	argv[0] = inRootfs(rootfs, argv[0])
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = rootfs
-	if wd := cfg.WorkingDir; wd != "" && wd != "/" {
-		cmd.Dir = inRootfs(rootfs, wd)
-	}
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "fn#") {
-			cmd.Env = append(cmd.Env, e)
+	var env []string
+	if iso == "process" {
+		for _, e := range os.Environ() {
+			if !strings.HasPrefix(e, "fn#") {
+				env = append(env, e)
+			}
 		}
 	}
 	for _, e := range cfg.Env {
-		// The image's PATH points into its own filesystem, not the host's.
-		if strings.HasPrefix(e, "PATH=") {
+		// As a plain process, the image's PATH points into its own
+		// filesystem, not the host's.
+		if iso == "process" && strings.HasPrefix(e, "PATH=") {
 			continue
 		}
-		cmd.Env = append(cmd.Env, sub(e))
+		env = append(env, sub(e))
 	}
-	cmd.Env = append(cmd.Env, "UNC_ROOTFS="+rootfs, "UNC_MACHINE="+s.a.o.Name, "UNC_ISOLATION=process", "UNC_RUN="+spec.Program,
+	env = append(env, "UNC_ROOTFS="+rootRef, "UNC_MACHINE="+s.a.o.Name, "UNC_ISOLATION="+iso, "UNC_RUN="+spec.Program,
 		"UNCONTAINED_MACHINE="+s.a.o.Name, "UNCONTAINED_OS="+s.a.info.OS)
-	for _, e := range spec.Env {
-		cmd.Env = append(cmd.Env, e.Name+"="+sub(e.Value))
+	if stateRef != "" {
+		env = append(env, "UNC_STATE="+stateRef)
 	}
+	for _, e := range spec.Env {
+		env = append(env, e.Name+"="+sub(e.Value))
+	}
+	fmt.Fprintf(s.out, "image %s@%s, %s/%s, isolation=%s\n", spec.Image, digest[:19], plat.OS, plat.Architecture, iso)
+	if wasm {
+		return startImageWasm(ctx, s, rootfs, argv, env, volume)
+	}
+
+	wd := "/"
+	if cfg.WorkingDir != "" {
+		wd = cfg.WorkingDir
+	}
+	cleanup := func() {}
+	var cmd *exec.Cmd
+	if iso == "process" {
+		bin, args := inRootfs(rootfs, argv[0]), argv[1:]
+		if imageOS() == "linux" {
+			bin, args = viaLoader(rootfs, bin, args)
+		}
+		cmd = exec.Command(bin, args...)
+		cmd.Dir = inRootfs(rootfs, wd)
+	} else {
+		// exec.Cmd with a path inside the new root: the kernel resolves
+		// it after the chroot.
+		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv}
+		if cleanup, err = enterRootfs(cmd, rootfs, volume, wd); err != nil {
+			return nil, err
+		}
+	}
+	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = s.out, s.out
-	setProcAttr(cmd)
-	fmt.Fprintf(s.out, "image %s@%s, %s/%s, isolation=process\n", spec.Image, digest[:19], runtime.GOOS, runtime.GOARCH)
+	if cmd.SysProcAttr == nil {
+		setProcAttr(cmd)
+	}
 	if err := cmd.Start(); err != nil {
+		cleanup()
 		return nil, err
 	}
-	return &execProcess{cmd: cmd}, nil
+	return &imageProcess{execProcess: &execProcess{cmd: cmd}, volume: volume, cleanup: cleanup}, nil
+}
+
+// imageProcess is a process started from an image, with its volume and
+// the mounts made for it.
+type imageProcess struct {
+	*execProcess
+	volume  string
+	cleanup func()
+	done    sync.Once
+}
+
+func (p *imageProcess) Wait() (int, error) {
+	code, err := p.execProcess.Wait()
+	p.done.Do(p.cleanup)
+	return code, err
+}
+
+func (p *imageProcess) Checkpoint() ([]byte, error) {
+	if p.volume == "" {
+		return nil, nil
+	}
+	return packVolume(p.volume)
+}
+
+// lookInRootfs finds a command without a slash in the image's PATH, as
+// a container runtime would; the result is a path inside the rootfs.
+func lookInRootfs(rootfs, name string, env []string) string {
+	if strings.Contains(name, "/") {
+		return name
+	}
+	dirs := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, "PATH="); ok {
+			dirs = v
+		}
+	}
+	for _, d := range filepath.SplitList(dirs) {
+		p := path.Join(d, name)
+		if fi, err := os.Stat(filepath.Join(rootfs, filepath.FromSlash(p))); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return name
 }
 
 // inRootfs maps an absolute path of the image to the unpacked rootfs.
@@ -115,7 +236,7 @@ var pullMu sync.Mutex
 
 // pullImage fetches the variant for this platform and unpacks it once per
 // digest under <state>/images.
-func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs string, cfg v1.Config, digest string, err error) {
+func pullImage(ctx context.Context, stateDir, ref string, plat v1.Platform, out io.Writer) (rootfs string, cfg v1.Config, digest string, err error) {
 	pullMu.Lock()
 	defer pullMu.Unlock()
 	var opts []name.Option
@@ -130,7 +251,6 @@ func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs
 	if err != nil {
 		return "", cfg, "", err
 	}
-	plat := v1.Platform{OS: runtime.GOOS, Architecture: runtime.GOARCH}
 	img, err := remote.Image(r, remote.WithContext(ctx), remote.WithAuthFromKeychain(registryKeychain{}), remote.WithPlatform(plat))
 	if err != nil {
 		return "", cfg, "", fmt.Errorf("pull %s for %s/%s: %w", ref, plat.OS, plat.Architecture, err)
@@ -160,7 +280,12 @@ func pullImage(ctx context.Context, stateDir, ref string, out io.Writer) (rootfs
 	if err != nil {
 		return "", cfg, "", err
 	}
-	skip, _ := strconv.Atoi(cf.Config.Labels["dev.uncontained.base-layers"])
+	// Windows variants carry the nanoserver base, which a native run does
+	// not need; any other base is part of the program.
+	skip := 0
+	if cf.OS == "windows" {
+		skip, _ = strconv.Atoi(cf.Config.Labels["dev.uncontained.base-layers"])
+	}
 	var size int64
 	links := &deferredLinks{}
 	for i, l := range layers {
@@ -199,7 +324,8 @@ func unpackLayer(l v1.Layer, rootfs string, links *deferredLinks) (int64, error)
 			return total, err
 		}
 		p := path.Clean("/" + h.Name)
-		if runtime.GOOS == "windows" {
+		windows := runtime.GOOS == "windows"
+		if windows {
 			rest, ok := strings.CutPrefix(p, "/Files")
 			if !ok {
 				continue // Hives/ and other metadata
@@ -230,6 +356,7 @@ func unpackLayer(l v1.Layer, rootfs string, links *deferredLinks) (int64, error)
 			if err := os.MkdirAll(target, mode|0o700); err != nil {
 				return total, err
 			}
+			_ = os.Chmod(target, mode|0o700)
 		case tar.TypeReg:
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
 			_ = os.Remove(target)
@@ -242,6 +369,8 @@ func unpackLayer(l v1.Layer, rootfs string, links *deferredLinks) (int64, error)
 			if err != nil {
 				return total, err
 			}
+			// the layer's mode, whatever the agent's umask
+			_ = os.Chmod(target, mode)
 			total += n
 		case tar.TypeSymlink:
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
@@ -254,16 +383,46 @@ func unpackLayer(l v1.Layer, rootfs string, links *deferredLinks) (int64, error)
 				return total, err
 			}
 		case tar.TypeLink:
+			ln := path.Clean("/" + h.Linkname)
+			if windows {
+				ln = path.Clean("/" + strings.TrimPrefix(ln, "/Files"))
+			}
 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
 			_ = os.RemoveAll(target)
 			if !linksSupported {
-				links.add(p, path.Clean("/"+h.Linkname))
+				links.add(p, ln)
 				continue
 			}
-			src := filepath.Join(rootfs, filepath.FromSlash(path.Clean("/"+h.Linkname)))
-			if err := os.Link(src, target); err != nil {
+			src := filepath.Join(rootfs, filepath.FromSlash(ln))
+			if err := linkOrCopy(src, target); err != nil {
 				return total, err
 			}
 		}
 	}
+}
+
+// linkOrCopy makes a hard link, or a copy where the file system or the
+// sandbox refuses hard links (Android's /data/local/tmp under SELinux).
+func linkOrCopy(src, dst string) error {
+	if err := os.Link(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	fi, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, fi.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

@@ -141,7 +141,9 @@ func platformFor(p *api.Program, m *api.Machine) (choice string, rank int, ok bo
 	for _, plat := range p.Spec.Platforms {
 		plat = strings.Join(strings.SplitN(plat, "/", 3)[:2], "/")
 		if plat == "wasip1/wasm" {
-			if p.Spec.Wasm != nil && hasCap(m, api.CapabilityWasm) {
+			// a module, or the wasip1 variant of an image, which the
+			// image driver runs in its wasm runtime
+			if (p.Spec.Wasm != nil || p.Spec.Image != "") && hasCap(m, api.CapabilityWasm) && hasContainerDriver(m, p) {
 				consider(plat+";wasm", rankWasm)
 			}
 			continue
@@ -157,13 +159,29 @@ func platformFor(p *api.Program, m *api.Machine) (choice string, rank int, ok bo
 			r := rankSandbox
 			if iso == "vm" {
 				r = rankVM
-			} else if plat == native && iso == "process" {
+			} else if plat == native && (iso == "process" || iso == "chroot") {
+				// a chroot changes only the root directory: the build
+				// still runs natively, as a plain process does
 				r = rankNative
 			}
 			consider(plat+";isolation="+iso, r)
 		}
 	}
 	return choice, rank, rank != rankNone
+}
+
+// hasContainerDriver: a wasm build of an image needs the image driver,
+// which reports a container capability; a plain module does not.
+func hasContainerDriver(m *api.Machine, p *api.Program) bool {
+	if p.Spec.Wasm != nil {
+		return true
+	}
+	for _, c := range m.Status.Capabilities {
+		if strings.HasPrefix(c, "container:") {
+			return true
+		}
+	}
+	return false
 }
 
 // eligible tells whether the program can run on the machine at all.
@@ -233,8 +251,14 @@ func resolve(p *api.Program, r *api.Run, m *api.Machine) {
 			r.Spec.Image = ""
 		}
 	}
-	if r.Spec.Wasm == nil && p.Spec.App == nil && r.Spec.Image == "" {
-		if v := variantFor(p, m.Status.OS, m.Status.Arch); v != nil {
+	// Variants give a command per OS; for an image they replace or extend
+	// the image's own entrypoint and arguments.
+	if r.Spec.Wasm == nil && p.Spec.App == nil {
+		goos, arch := m.Status.OS, m.Status.Arch
+		if strings.HasSuffix(r.Spec.Platform, ";wasm") {
+			goos, arch = "wasip1", "wasm"
+		}
+		if v := variantFor(p, goos, arch); v != nil {
 			r.Spec.Command, r.Spec.Args, r.Spec.Env = v.Command, v.Args, v.Env
 		}
 	}

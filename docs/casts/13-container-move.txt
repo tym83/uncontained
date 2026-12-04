@@ -1,0 +1,64 @@
+$ cat /tmp/counter.yaml
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata: {name: counter}
+spec:
+  replicas: 1
+  preferred: [{weight: 100, selector: {matchLabels: {uncontained.dev/os: linux}}}]
+  image: ghcr.io/tym83/unc-hello:sha-2c37b2b
+  platforms: [linux/amd64, darwin/arm64, windows/amd64, freebsd/amd64, openbsd/amd64, netbsd/amd64, illumos/amd64]
+  state: {adapter: volume, intervalSeconds: 5}
+  variants: [{args: [-tick, 2s], env: [{name: PORT, value: "18090"}]}]
+  restartPolicy: Always
+$ kubectl apply -f /tmp/counter.yaml
+program.uncontained.dev/counter created
+$ sleep 25; kubectl get run counter-0 -o wide
+NAME        PROGRAM   MACHINE         OS      PHASE     PLATFORM                       PID    EXIT   RESTARTS   CHECKPOINT   AGE
+counter-0   counter   unc-img-linux   linux   Running   linux/amd64;isolation=chroot   2526                     5            28s
+$ kubectl uncontained output counter-0 | tail -3
+2026/12/04 14:22:46 count=12 linux/amd64 machine=unc-img-linux
+2026/12/04 14:22:48 count=13 linux/amd64 machine=unc-img-linux
+2026/12/04 14:22:50 count=14 linux/amd64 machine=unc-img-linux
+# before the move: the checkpoint holds count=15 from unc-img-linux
+$ kubectl uncontained move counter-0 --to unc-img-freebsd
+run/counter-0 moving to unc-img-freebsd
+$ sleep 40; kubectl get run counter-0 -o wide
+NAME        PROGRAM   MACHINE           OS        PHASE     PLATFORM                          PID     EXIT   RESTARTS   CHECKPOINT   AGE
+counter-0   counter   unc-img-freebsd   freebsd   Running   freebsd/amd64;isolation=process   10610                     15           79s
+$ kubectl uncontained output counter-0 | grep -E 'state|count=' | head -2; kubectl uncontained output counter-0 | tail -2
+2026/12/04 14:23:04 count=20 freebsd/amd64 machine=unc-img-freebsd
+2026/12/04 14:23:06 count=21 freebsd/amd64 machine=unc-img-freebsd
+2026/12/04 14:23:40 count=38 freebsd/amd64 machine=unc-img-freebsd
+2026/12/04 14:23:42 count=39 freebsd/amd64 machine=unc-img-freebsd
+# before the move: the checkpoint holds count=39 from unc-img-freebsd
+$ kubectl uncontained move counter-0 --to gh-windows
+run/counter-0 moving to gh-windows
+$ sleep 40; kubectl get run counter-0 -o wide
+NAME        PROGRAM   MACHINE      OS        PHASE     PLATFORM                          PID    EXIT   RESTARTS   CHECKPOINT   AGE
+counter-0   counter   gh-windows   windows   Running   windows/amd64;isolation=process   9060                     24           2m11s
+$ kubectl uncontained output counter-0 | grep -E 'state|count=' | head -2; kubectl uncontained output counter-0 | tail -2
+2026/12/04 14:23:59 state D:\a\_temp\unc\runs\026650b6-aae8-4af7-bc7f-19237506cef9\volume\count: count=42
+2026/12/04 14:24:01 count=43 windows/amd64 machine=gh-windows
+2026/12/04 14:24:33 count=59 windows/amd64 machine=gh-windows
+2026/12/04 14:24:35 count=60 windows/amd64 machine=gh-windows
+# before the move: the checkpoint holds count=59 from gh-windows
+$ kubectl uncontained move counter-0 --to unc-img-omnios
+run/counter-0 moving to unc-img-omnios
+$ sleep 40; kubectl get run counter-0 -o wide
+NAME        PROGRAM   MACHINE          OS        PHASE     PLATFORM                          PID    EXIT   RESTARTS   CHECKPOINT   AGE
+counter-0   counter   unc-img-omnios   illumos   Running   illumos/amd64;isolation=process   9907                     35           3m5s
+$ kubectl uncontained output counter-0 | grep -E 'state|count=' | head -2; kubectl uncontained output counter-0 | tail -2
+2026/12/04 14:24:51 count=66 illumos/amd64 machine=unc-img-omnios
+2026/12/04 14:24:53 count=67 illumos/amd64 machine=unc-img-omnios
+2026/12/04 14:25:27 count=84 illumos/amd64 machine=unc-img-omnios
+2026/12/04 14:25:29 count=85 illumos/amd64 machine=unc-img-omnios
+$ kubectl get run counter-0 -o jsonpath='{range .status.history[*]}{.since}  {.os}/{.machine}  ({.reason}){"\n"}{end}'
+2026-12-04T14:22:22Z  linux/unc-img-linux  (placed)
+2026-12-04T14:22:58Z  freebsd/unc-img-freebsd  (moved from unc-img-linux)
+2026-12-04T14:23:59Z  windows/gh-windows  (moved from unc-img-freebsd)
+2026-12-04T14:24:45Z  illumos/unc-img-omnios  (moved from gh-windows)
+$ kubectl get run counter-0 -o jsonpath='{.status.checkpoint.adapter} #{.status.checkpoint.sequence} from {.status.checkpoint.machine}: ' && kubectl get run counter-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | tar -tvzf -
+volume #38 from unc-img-omnios: -rw-r--r--  0 0      0           3 Dec 31  1969 count
+$ kubectl delete program counter
+program.uncontained.dev "counter" deleted from default namespace
+

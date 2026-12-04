@@ -1,0 +1,116 @@
+--- a/blink/syscall.c	2026-12-04 09:02:54
++++ b/blink/syscall.c	2026-12-04 09:05:41
+@@ -102,6 +102,7 @@
+ 
+ #ifdef HAVE_EPOLL_PWAIT1
+ #include <sys/epoll.h>
++#include <sys/eventfd.h>
+ #endif
+ 
+ #ifdef HAVE_SYS_MOUNT_H
+@@ -5304,6 +5305,48 @@
+   return fildes;
+ }
+ 
++// eventfd(2), which nginx and other event loops need next to epoll: on
++// the BSDs it comes from epoll-shim, like epoll itself.
++static i32 SysEventfd2(struct Machine *m, u32 initval, i32 flags) {
++  int lim, fildes, oflags, sysflags;
++  oflags = 0;
++  sysflags = 0;
++  if (flags & O_CLOEXEC_LINUX) {
++    oflags |= O_CLOEXEC;
++    sysflags |= EFD_CLOEXEC;
++    flags &= ~O_CLOEXEC_LINUX;
++  }
++  if (flags & O_NDELAY_LINUX) {
++    oflags |= O_NONBLOCK;
++    sysflags |= EFD_NONBLOCK;
++    flags &= ~O_NDELAY_LINUX;
++  }
++  if (flags & 1) {  // EFD_SEMAPHORE
++    sysflags |= EFD_SEMAPHORE;
++    flags &= ~1;
++  }
++  if (flags) {
++    LOGF("unsupported %s flags: %#x", "eventfd2", flags);
++    return einval();
++  }
++  if (!(lim = GetFileDescriptorLimit(m->system))) return emfile();
++  if ((fildes = eventfd(initval, sysflags)) != -1) {
++    if (fildes >= lim) {
++      close(fildes);
++      fildes = emfile();
++    } else {
++      LOCK(&m->system->fds.lock);
++      unassert(AddFd(&m->system->fds, fildes, oflags));
++      UNLOCK(&m->system->fds.lock);
++    }
++  }
++  return fildes;
++}
++
++static i32 SysEventfd(struct Machine *m, u32 initval) {
++  return SysEventfd2(m, initval, 0);
++}
++
+ static i32 SysEpollCreate(struct Machine *m, i32 size) {
+   if (size <= 0) return einval();
+   return SysEpollCreate1(m, 0);
+@@ -5323,7 +5366,9 @@
+                                                              sizeof(*gepe)))) {
+         return -1;
+       }
+-      epe.events = Read32(gepe->events);
++      // EPOLLEXCLUSIVE and EPOLLWAKEUP only tune wake-ups; epoll-shim
++      // refuses them, so they are dropped
++      epe.events = Read32(gepe->events) & ~((1u << 28) | (1u << 29));
+       epe.data.u64 = Read64(gepe->data);
+       pepe = &epe;
+       break;
+@@ -5688,6 +5733,8 @@
+ #ifdef HAVE_EPOLL_PWAIT1
+     SYSCALL(1, 0x0D5, "epoll_create", SysEpollCreate, STRACE_1);
+     SYSCALL(1, 0x123, "epoll_create1", SysEpollCreate1, STRACE_1);
++    SYSCALL(1, 0x11C, "eventfd", SysEventfd, STRACE_1);
++    SYSCALL(2, 0x122, "eventfd2", SysEventfd2, STRACE_2);
+     SYSCALL(4, 0x0E9, "epoll_ctl", SysEpollCtl, STRACE_4);
+     SYSCALL(4, 0x0E8, "epoll_wait", SysEpollWait, STRACE_4);
+     SYSCALL(6, 0x119, "epoll_pwait", SysEpollPwait, STRACE_6);
+--- a/blink/ioctl.c	2026-12-04 09:02:54
++++ b/blink/ioctl.c	2026-12-04 09:28:01
+@@ -206,6 +206,25 @@
+   return VfsFcntl(fildes, F_SETFL, (oflags & SETFL_FLAGS) | O_NDELAY);
+ }
+ 
++// FIOASYNC: nginx's master process sets it on the channel to its workers
++static int IoctlFioasync(struct Machine *m, int fildes, i64 addr) {
++  int oflags;
++  u8 word[4];
++  if (CopyFromUserRead(m, word, addr, 4) == -1) return -1;
++  if ((oflags = GetOflags(m, fildes)) == -1) return -1;
++  oflags &= SETFL_FLAGS;
++#ifdef O_ASYNC
++  if (Read32(word)) {
++    oflags |= O_ASYNC;
++  } else {
++    oflags &= ~O_ASYNC;
++  }
++  return VfsFcntl(fildes, F_SETFL, oflags);
++#else
++  return einval();
++#endif
++}
++
+ static int IoctlFioclex(struct Machine *m, int fildes) {
+   return VfsFcntl(fildes, F_SETFD, FD_CLOEXEC);
+ }
+@@ -339,6 +358,8 @@
+ #ifndef DISABLE_NONPOSIX
+     case FIONBIO_LINUX:
+       return IoctlFionbio(m, fildes);
++    case 0x5452:  // FIOASYNC
++      return IoctlFioasync(m, fildes, addr);
+     case FIOCLEX_LINUX:
+       return IoctlFioclex(m, fildes);
+     case FIONCLEX_LINUX:

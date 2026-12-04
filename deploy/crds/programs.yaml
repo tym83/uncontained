@@ -95,7 +95,7 @@ spec:
                 type: object
                 required: [adapter]
                 properties:
-                  adapter: {type: string, enum: [wasm-file, chrome-cdp, profile-dir]}
+                  adapter: {type: string, enum: [wasm-file, chrome-cdp, profile-dir, volume]}
                   intervalSeconds: {type: integer, format: int32, minimum: 1}
                   objectStore:
                     type: object

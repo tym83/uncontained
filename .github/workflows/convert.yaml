@@ -1,0 +1,485 @@
+name: convert
+# Converts Linux images into native variants (Go rebuild, interpreter swap,
+# blink emulation), classifies the 50 most pulled Docker Hub images and
+# measures what emulation costs against a native interpreter.
+on:
+  push:
+    branches: [main]
+    paths: [tools/**, images/top50.txt, images/scripts/smoke.sh, .github/workflows/convert.yaml]
+  pull_request:
+    paths: [tools/**, images/top50.txt, images/scripts/smoke.sh, .github/workflows/convert.yaml]
+  workflow_dispatch:
+permissions: {contents: read}
+env:
+  BLINK_REF: master # 1.1.0 corrupts glibc malloc on Apple silicon with -m
+
+jobs:
+  unc:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache-dependency-path: tools/go.sum}
+    - working-directory: tools
+      run: |
+        go vet ./...
+        mkdir -p ../unc-bin
+        for t in linux/amd64 darwin/arm64 windows/amd64 freebsd/amd64 netbsd/amd64; do
+          os=${t%/*} arch=${t#*/} ext=; [ $os = windows ] && ext=.exe
+          CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o ../unc-bin/unc-$os-$arch$ext ./cmd/unc
+        done
+        tar -cf ../unc-bin.tar -C .. unc-bin
+    - uses: actions/upload-artifact@v4
+      with: {name: unc-bin, path: unc-bin.tar}
+
+  classify:
+    needs: unc
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: classify the top 50
+      env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        tar -xf unc-bin.tar
+        unc-bin/unc-linux-amd64 convert classify --list images/top50.txt --json top50.jsonl --md top50.md
+        { echo "## Top 50 Docker Hub images"; echo; cat top50.md; } >> $GITHUB_STEP_SUMMARY
+    - uses: actions/upload-artifact@v4
+      with: {name: classify, path: "top50.*"}
+
+  blink:
+    needs: unc
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {runner: macos-latest, out: blink-darwin-arm64}
+        - {runner: ubuntu-latest, out: blink-windows-amd64.exe}
+        - {runner: ubuntu-latest, out: blink-freebsd-amd64}
+        - {runner: ubuntu-latest, out: blink-openbsd-amd64}
+        - {runner: ubuntu-latest, out: blink-netbsd-amd64}
+        - {runner: ubuntu-latest, out: blink-illumos-amd64}
+    runs-on: ${{ matrix.runner }}
+    steps:
+    - uses: actions/checkout@v4
+    - name: fetch blink ${{ env.BLINK_REF }} (and epoll-shim for the BSDs)
+      run: |
+        git clone -q --depth 1 -b $BLINK_REF https://github.com/jart/blink blink-src
+        # eventfd (next to epoll) and FIOASYNC, which nginx needs
+        (cd blink-src && patch -p1 < ../images/scripts/blink-eventfd.patch)
+        git clone -q --depth 1 https://github.com/jiixyj/epoll-shim epoll-shim
+    - uses: actions/setup-go@v5
+      if: runner.os == 'macOS'
+      with: {go-version: stable, cache: false}
+    - name: build (macOS)
+      if: runner.os == 'macOS'
+      working-directory: blink-src
+      run: |
+        brew install make >/dev/null
+        # a static linux/amd64 program to check that the emulator works
+        printf 'package main\nimport ("fmt";"runtime")\nfunc main(){fmt.Println("hello from", runtime.GOOS, runtime.GOARCH)}\n' > /tmp/h.go
+        (cd /tmp && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o hello-linux h.go)
+        # Apple's linker rejects blink's unaligned tables with chained fixups;
+        # try the ways around it and keep the first build that runs the program
+        for ld in -Wl,-ld_classic -Wl,-no_fixup_chains "-Wl,-no_fixup_chains -Wl,-no_pie"; do
+          gmake clean >/dev/null 2>&1 || true
+          echo "== LDFLAGS=$ld"
+          LDFLAGS="$ld" ./configure > configure.log 2>&1 && gmake -j4 o//blink/blink > make.log 2>&1 || { grep -E "error|ld:" make.log | head -5; continue; }
+          for flags in "" "-m" "-j" "-m -j"; do
+            if o//blink/blink $flags /tmp/hello-linux; then ok="$ld"; okflags="$flags"; break 2; fi
+            echo "   blink $flags: exit $?"
+          done
+        done
+        if [ -z "${ok:-}" ]; then # the 1.0 release has a prebuilt darwin-arm64 binary
+          curl -fsSL https://github.com/jart/blink/releases/download/1.0.0/blink-1.0-darwin-arm64.elf.gz | gunzip > o//blink/blink
+          chmod +x o//blink/blink
+          for flags in "" "-m" "-j" "-m -j"; do
+            if o//blink/blink $flags /tmp/hello-linux; then ok="prebuilt 1.0"; okflags="$flags"; break; fi
+            echo "   blink 1.0 $flags: exit $?"
+          done
+        fi
+        [ -n "${ok:-}" ]
+        echo "blink for macOS: $ok, runs a static Linux program with flags '$okflags'" >> $GITHUB_STEP_SUMMARY
+        o//blink/blink -v 2>&1 | head -3 || true
+        mkdir -p ../blink-bin && cp o//blink/blink ../blink-bin/${{ matrix.out }}
+    - uses: actions/download-artifact@v4
+      if: runner.os == 'macOS'
+      with: {name: unc-bin}
+    - name: find the blink flags that run glibc programs (macOS)
+      if: runner.os == 'macOS'
+      run: |
+        tar -xf unc-bin.tar
+        # unpack a Debian-based image (exec fails on macOS, the rootfs stays)
+        unc-bin/unc-darwin-arm64 image run --platform linux/amd64 --rootfs /tmp/pyrf python:3.13-slim -- -c 1 || true
+        for flags in "" "-m" "-j" "-m -j"; do
+          echo "== blink $flags -C /tmp/pyrf python3"
+          if blink-bin/${{ matrix.out }} $flags -C /tmp/pyrf /usr/local/bin/python3 -c 'print(6*7)'; then
+            echo "$flags" > blink-bin/${{ matrix.out }}.flags
+            echo "blink for macOS runs glibc programs with flags '$flags'" >> $GITHUB_STEP_SUMMARY
+            break
+          fi
+          echo "   exit $?"
+        done
+        if [ ! -f blink-bin/${{ matrix.out }}.flags ]; then
+          # 16 KiB pages: glibc's 4 KiB-aligned segments need -m, under which
+          # blink corrupts glibc's heap; statically linked programs still run with -m
+          echo "-m" > blink-bin/${{ matrix.out }}.flags
+          echo "blink for macOS: no flags run a dynamically linked glibc program; using -m for static ones" >> $GITHUB_STEP_SUMMARY
+        fi
+    - name: build with cosmocc (an APE that runs on Windows)
+      if: matrix.out == 'blink-windows-amd64.exe'
+      run: |
+        # cosmos no longer ships blink, and blink 1.1.0 predates cosmocc 4;
+        # try blink's main branch and the release with two cosmocc versions,
+        # with and without the host macros cosmo.h no longer exposes
+        printf '%s\n' 'extern const int __hostos;' \
+          '#define IsLinux() (__hostos & 1)' '#define IsMetal() (__hostos & 2)' \
+          '#define IsWindows() (__hostos & 4)' '#define IsXnu() (__hostos & 8)' \
+          '#define IsOpenbsd() (__hostos & 16)' '#define IsFreebsd() (__hostos & 32)' \
+          '#define IsNetbsd() (__hostos & 64)' '#include <sys/stat.h>' > $PWD/cosmo-host.h
+        mkdir -p blink-bin
+        git clone -q https://github.com/jart/blink blink-main
+        # Windows has no executable bit: blink's PATH search would reject
+        # every Linux program, so it checks for existence instead
+        sed -i 's/ps->path, X_OK, 0)/ps->path, F_OK, 0)/' blink-main/blink/commandv.c blink-src/blink/commandv.c
+        grep -n "F_OK" blink-main/blink/commandv.c
+        for cv in 4.0.2 3.3.10; do
+          rm -rf cosmocc && mkdir cosmocc
+          curl -fsSL -o /tmp/cosmocc.zip https://github.com/jart/cosmopolitan/releases/download/$cv/cosmocc-$cv.zip
+          unzip -q /tmp/cosmocc.zip -d cosmocc
+          for src in blink-main blink-src; do
+            for inc in "" "-include $PWD/cosmo-host.h"; do
+              (cd $src && { make clean >/dev/null 2>&1 || true; rm -f config.mk; })
+              echo "== cosmocc $cv, $src, CFLAGS='$inc'"
+              if (cd $src && PATH=$GITHUB_WORKSPACE/cosmocc/bin:$PATH CFLAGS="$inc" CC=x86_64-unknown-cosmo-cc AR=x86_64-unknown-cosmo-ar ./configure > configure.log 2>&1 &&
+                  PATH=$GITHUB_WORKSPACE/cosmocc/bin:$PATH make -j4 o//blink/blink > make.log 2>&1); then
+                # x86_64-unknown-cosmo-cc links an ELF; apelink wraps it into an
+                # Actually Portable Executable that Windows loads as a PE
+                file $src/o//blink/blink
+                cosmocc/bin/apelink -l cosmocc/bin/ape-x86_64.elf -o blink-bin/${{ matrix.out }} $src/o//blink/blink
+                file blink-bin/${{ matrix.out }}
+                # the linear memory runs out of address space on Windows
+                # ("unrecoverable mmap() crisis"); -m turns it off
+                echo -m > blink-bin/${{ matrix.out }}.flags
+                echo "blink for Windows: $src built with cosmocc $cv, CFLAGS='$inc', wrapped by apelink" >> $GITHUB_STEP_SUMMARY
+                exit 0
+              fi
+              grep -hE "error|\*\*\*" $src/make.log $src/configure.log | head -4
+            done
+          done
+        done
+        exit 1
+    - name: build (FreeBSD 14.3)
+      if: matrix.out == 'blink-freebsd-amd64'
+      uses: vmactions/freebsd-vm@v1
+      with:
+        release: "14.3"
+        usesh: true
+        prepare: pkg install -y gmake cmake
+        run: |
+          mkdir -p blink-bin && sh images/scripts/blink-bsd.sh blink-src epoll-shim blink-bin/${{ matrix.out }}
+    - name: build (OpenBSD)
+      if: matrix.out == 'blink-openbsd-amd64'
+      uses: vmactions/openbsd-vm@v1
+      with:
+        usesh: true
+        prepare: pkg_add gmake cmake
+        run: |
+          mkdir -p blink-bin && sh images/scripts/blink-bsd.sh blink-src epoll-shim blink-bin/${{ matrix.out }}
+          # OpenBSD refuses writable and executable mappings outside wxallowed
+          # file systems, so the JIT is off (-j), and with it the linear memory (-m)
+          echo "-m -j" > blink-bin/${{ matrix.out }}.flags
+    - name: build (NetBSD)
+      if: matrix.out == 'blink-netbsd-amd64'
+      uses: vmactions/netbsd-vm@v1
+      with:
+        usesh: true
+        prepare: /usr/sbin/pkg_add gmake cmake || pkgin -y install gmake cmake
+        run: |
+          export PATH=/usr/pkg/bin:$PATH
+          mkdir -p blink-bin && sh images/scripts/blink-bsd.sh blink-src epoll-shim blink-bin/${{ matrix.out }}
+    - name: build (OmniOS)
+      if: matrix.out == 'blink-illumos-amd64'
+      uses: vmactions/omnios-vm@v1
+      with:
+        usesh: true
+        prepare: pkg install developer/gcc14 developer/build/gnu-make archiver/gnu-tar || true
+        run: |
+          export PATH=/opt/gcc-14/bin:/usr/gnu/bin:$PATH
+          cd blink-src
+          # configure's parallel checks rely on flock(1), which illumos lacks
+          sed -i 's/ ) &$/ )/' configure
+          # syscall.c's frame is larger than the limit blink enforces
+          sed -i '/frame-larger-than/d' blink/builtin.h
+          CC=gcc CFLAGS="-D__EXTENSIONS__ -D_XPG4_2 -D_XOPEN_SOURCE=600" ./configure
+          gmake -j4 o//blink/blink || gcc -pthread o//blink/blink.o o//blink/blink.a -lz -lrt -lm -lsocket -lnsl -lxnet -o o//blink/blink
+          mkdir -p ../blink-bin && cp o//blink/blink ../blink-bin/${{ matrix.out }}
+          # the linear memory trips an assertion on illumos; -m turns it off
+          echo -m > ../blink-bin/${{ matrix.out }}.flags
+    - run: tar -cf ${{ matrix.out }}.tar blink-bin
+    - uses: actions/upload-artifact@v4
+      with: {name: "${{ matrix.out }}", path: "${{ matrix.out }}.tar"}
+
+  convert:
+    needs: [unc, blink]
+    if: ${{ !cancelled() && needs.unc.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions: {contents: read, packages: write}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [hello-world, busybox, redis, nginx, memcached, traefik, registry, nats, caddy, python, node, eclipse-temurin, php, tomcat]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache: false}
+    - uses: actions/download-artifact@v4
+      with: {path: dl}
+    - uses: docker/login-action@v3
+      with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+    - name: convert ${{ matrix.image }}
+      env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        for t in dl/*/*.tar; do tar -xf $t; done
+        ls blink-bin || true
+        img=${{ matrix.image }}
+        # ghcr may refuse the first pushes of a package it is still creating: retry
+        for try in 1 2 3; do
+          unc-bin/unc-linux-amd64 convert $img --to darwin/arm64,windows/amd64,freebsd/amd64,openbsd/amd64,netbsd/amd64,illumos/amd64 \
+            --blink-dir blink-bin --work work --push ghcr.io/tym83/unc-conv-$img:sha-${GITHUB_SHA::7} \
+            --report convert-$img.json && break
+          [ $try = 3 ] && exit 1
+          sleep 20
+        done
+        jq -r '"### \(.analysis.ref) (\(.analysis.class))\n\n| platform | method | ok | seconds | runtime | error |\n|---|---|---|---|---|---|\n" + ([.results[] | "| \(.platform) | \(.method) | \(.ok) | \(.seconds|.*10|round/10) | \(.runtime // "") | \((.error // "")[0:200] | gsub("[\n|]";" ")) |"] | join("\n"))' convert-$img.json >> $GITHUB_STEP_SUMMARY
+        df -h . | tail -1
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "convert-${{ matrix.image }}", path: "convert-*.json"}
+
+  run-converted:
+    needs: convert
+    if: ${{ !cancelled() }}
+    permissions: {contents: read, packages: read}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    defaults: {run: {shell: bash}}
+    env:
+      RESULTS: ${{ github.workspace }}/converted-${{ matrix.runner }}.jsonl
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: auth
+      env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        tar -xf unc-bin.tar
+        mkdir -p ~/.docker
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GITHUB_ACTOR" "$TOKEN" | base64 | tr -d '\n')" > ~/.docker/config.json
+        echo "| image | platform | host | ok | time | answer |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+    - name: run every converted image
+      run: |
+        unc=unc-bin/unc-darwin-arm64; [ $RUNNER_OS = Windows ] && unc=unc-bin/unc-windows-amd64.exe
+        tag=sha-${GITHUB_SHA::7}
+        r() { ARGS="$2" sh images/scripts/smoke.sh $unc ghcr.io/tym83/unc-conv-$1:$tag once || true; }
+        r hello-world ""
+        r busybox "-c uname"
+        r redis "--version"
+        r nginx "-v"
+        r memcached "--version"
+        r traefik "version"
+        r registry "--version"
+        r nats "--version"
+        r caddy "version"
+        r python "-c print(6*7)"
+        r node "-e console.log(6*7)"
+        r eclipse-temurin "-version"
+        r php "-r echo(6*7);"
+        r tomcat "version"
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "converted-${{ matrix.runner }}", path: "converted-*.jsonl*"}
+
+  # The portability matrix on GitHub-hosted runners and the Android
+  # emulator: every image of images/scripts/matrix.sh must do real work
+  # (docs/portability-matrix.md). The native images come from the images
+  # workflow of the same commit, so wait for them first.
+  matrix:
+    needs: convert
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-2022, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults: {run: {shell: bash}}
+    env:
+      RESULTS: matrix-${{ matrix.runner }}.jsonl
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: wait for the native images of this commit
+      run: |
+        tar -xf unc-bin.tar
+        for img in unc-hello unc-caddy unc-py-hello; do
+          for i in $(seq 90); do
+            t=$(curl -s "https://ghcr.io/token?scope=repository:tym83/$img:pull" | jq -r .token)
+            curl -sf -o /dev/null -H "Authorization: Bearer $t" -H 'Accept: application/vnd.oci.image.index.v1+json' https://ghcr.io/v2/tym83/$img/manifests/sha-${GITHUB_SHA::7} && break
+            sleep 20
+          done
+        done
+    - name: matrix
+      run: |
+        case $RUNNER_OS in macOS) unc=unc-bin/unc-darwin-arm64 ;; Windows) unc=unc-bin/unc-windows-amd64.exe ;; *) unc=unc-bin/unc-linux-amd64 ;; esac
+        sh images/scripts/matrix.sh $unc sha-${GITHUB_SHA::7} ${{ matrix.runner }} || true
+        echo "| image | host | ok | variant | detail |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+        jq -r '"| \(.image) | \(.host) | \(.ok) | \(.variant) | \(.detail[0:160]) |"' $RESULTS >> $GITHUB_STEP_SUMMARY
+    - name: overhead (native, blink, wasm)
+      if: runner.os == 'macOS'
+      run: |
+        UNC=$PWD/unc-bin/unc-darwin-arm64 sh hack/stand/img-overhead.sh sha-${GITHUB_SHA::7} | tee overhead-macos.jsonl
+    - uses: actions/upload-artifact@v4
+      with: {name: "matrix-${{ matrix.runner }}", path: "*-*.jsonl"}
+
+  # NetBSD runs in a VM on the runner: on the stand's replicated storage a
+  # NetBSD guest is paused by I/O errors under write load
+  matrix-netbsd:
+    needs: convert
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - run: tar -xf unc-bin.tar
+    - name: matrix and overhead on NetBSD 10
+      uses: vmactions/netbsd-vm@v1
+      with:
+        usesh: true
+        prepare: /usr/sbin/pkg_add curl || pkgin -y install curl
+        run: |
+          export PATH=/usr/pkg/bin:$PATH
+          unc=$PWD/unc-bin/unc-netbsd-amd64
+          RESULTS=matrix-netbsd.jsonl sh images/scripts/matrix.sh $unc sha-$(echo $GITHUB_SHA | cut -c1-7) netbsd-10 || true
+          cat matrix-netbsd.jsonl
+          UNC=$unc sh hack/stand/img-overhead.sh sha-$(echo $GITHUB_SHA | cut -c1-7) > overhead-netbsd.jsonl || true
+          cat overhead-netbsd.jsonl
+    - uses: actions/upload-artifact@v4
+      with: {name: matrix-netbsd, path: "*-netbsd.jsonl"}
+
+  matrix-android:
+    needs: convert
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version: stable, cache-dependency-path: tools/go.sum}
+    - name: build unc for Android (cgo, bionic resolver)
+      run: |
+        TC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+        cd tools && CGO_ENABLED=1 GOOS=android GOARCH=amd64 CC=$TC/x86_64-linux-android26-clang go build -o ../unc-android ./cmd/unc
+    - name: kvm
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    - name: tag
+      run: echo "TAG=sha-${GITHUB_SHA::7}" >> $GITHUB_ENV
+    - uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        target: google_apis
+        arch: x86_64
+        disable-animations: true
+        script: |
+          adb push unc-android /data/local/tmp/unc
+          adb push images/scripts/matrix.sh /data/local/tmp/matrix.sh
+          adb shell "cd /data/local/tmp && chmod 755 unc && TMPDIR=/data/local/tmp HOME=/data/local/tmp RESULTS=/data/local/tmp/matrix.jsonl sh matrix.sh ./unc $TAG android-emulator" || true
+          adb pull /data/local/tmp/matrix.jsonl matrix-android.jsonl || true
+    - name: summary
+      if: always()
+      run: |
+        echo "| image | host | ok | variant | detail |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+        jq -r '"| \(.image) | \(.host) | \(.ok) | \(.variant) | \(.detail[0:160]) |"' matrix-android.jsonl >> $GITHUB_STEP_SUMMARY || true
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: matrix-android, path: "matrix-*.jsonl"}
+
+  overhead:
+    needs: [unc, blink]
+    if: ${{ !cancelled() && needs.unc.result == 'success' }}
+    permissions: {contents: read, packages: write}
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.p.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {path: dl}
+    - uses: docker/login-action@v3
+      with: {registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}"}
+    - name: python twice, native interpreter and under blink
+      id: p
+      env: {GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        for t in dl/*/*.tar; do tar -xf $t; done
+        tag=sha-${GITHUB_SHA::7}
+        echo "tag=$tag" >> $GITHUB_OUTPUT
+        unc-bin/unc-linux-amd64 convert python:3.13-slim --to darwin/arm64,windows/amd64 --work w1 \
+          --push ghcr.io/tym83/unc-bench-python-native:$tag --report bench-native.json
+        unc-bin/unc-linux-amd64 convert python:3.13-slim --to darwin/arm64,windows/amd64 --method emulate --blink-dir blink-bin --work w2 \
+          --push ghcr.io/tym83/unc-bench-python-blink:$tag --report bench-blink.json
+
+  overhead-run:
+    needs: overhead
+    if: ${{ !cancelled() && needs.overhead.result == 'success' }}
+    permissions: {contents: read, packages: read}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-2022]
+    runs-on: ${{ matrix.runner }}
+    defaults: {run: {shell: bash}}
+    env:
+      TAG: ${{ needs.overhead.outputs.tag }}
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with: {name: unc-bin}
+    - name: measure
+      env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+      run: |
+        tar -xf unc-bin.tar
+        mkdir -p ~/.docker
+        printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$GITHUB_ACTOR" "$TOKEN" | base64 | tr -d '\n')" > ~/.docker/config.json
+        unc=unc-bin/unc-darwin-arm64; [ $RUNNER_OS = Windows ] && unc=unc-bin/unc-windows-amd64.exe
+        # the benchmark: start-up, then a CPU loop, then 20k small dict/str operations
+        prog='import time;t=time.perf_counter();s=sum(i*i for i in range(3000000));d={str(i):i for i in range(20000)};print("loop %.3f s"%(time.perf_counter()-t))'
+        echo "| variant | host | pull+unpack | run (wall) | python's own timer |" >> $GITHUB_STEP_SUMMARY
+        echo "|---|---|---|---|---|" >> $GITHUB_STEP_SUMMARY
+        for v in native blink; do
+          ref=ghcr.io/tym83/unc-bench-python-$v:$TAG
+          $unc image run --rootfs rf-$v $ref -- -c "print(1)" > /dev/null 2>&1 || true   # warm: pull and unpack
+          ls -la rf-$v/linux/usr/local/bin rf-$v/linux/lib64 2>/dev/null | head -12 || true
+          for i in 1 2 3; do
+            full=$($unc image run --rootfs rf-$v --report bench-$v.jsonl $ref -- -c "$prog" 2>&1 || true)
+            out=$(echo "$full" | grep '^loop' || echo "loop failed")
+            [ "$out" = "loop failed" ] && echo "$full" | tail -15
+            echo "$v run $i: $out"
+            echo "{\"variant\":\"$v\",\"host\":\"$RUNNER_OS\",\"run\":$i,\"python\":\"$out\"}" >> bench-python.jsonl
+          done
+          [ -s bench-$v.jsonl ] || continue
+          last=$(tail -1 bench-$v.jsonl)
+          echo "| $v | $RUNNER_OS | $(echo "$last" | jq -r '.pullSeconds|.*100|round/100') s | $(echo "$last" | jq -r '.runSeconds|.*100|round/100') s | $(tail -1 bench-python.jsonl | jq -r .python) |" >> $GITHUB_STEP_SUMMARY
+        done
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: "overhead-${{ matrix.runner }}", path: "bench-*.jsonl"}
