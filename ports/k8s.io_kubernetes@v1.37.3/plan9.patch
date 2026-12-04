@@ -1,0 +1,84 @@
+diff --git a/pkg/probe/dialer_others.go b/pkg/probe/dialer_others.go
+index 63a529a..77cd73f 100644
+--- a/pkg/probe/dialer_others.go
++++ b/pkg/probe/dialer_others.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ /*
+ Copyright 2023 The Kubernetes Authors.
+diff --git b/pkg/probe/dialer_plan9.go b/pkg/probe/dialer_plan9.go
+new file mode 100644
+index 0000000..29a785a
+--- /dev/null
++++ b/pkg/probe/dialer_plan9.go
+@@ -0,0 +1,28 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package probe
++
++import "net"
++
++// ProbeDialer returns a plain dialer. Plan 9 has no socket options: a TCP
++// connection is a directory in /net/tcp driven by text messages on its
++// ctl file, and there is no SO_LINGER to shorten TIME-WAIT. Probes still
++// work; they may leave connections in TIME-WAIT for the stack's default
++// period.
++func ProbeDialer() *net.Dialer {
++	return &net.Dialer{}
++}
+diff --git a/pkg/routes/const_other.go b/pkg/routes/const_other.go
+index 458e506..2cb7fd6 100644
+--- a/pkg/routes/const_other.go
++++ b/pkg/routes/const_other.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ /*
+ Copyright 2022 The Kubernetes Authors.
+diff --git b/pkg/routes/const_plan9.go b/pkg/routes/const_plan9.go
+new file mode 100644
+index 0000000..c860217
+--- /dev/null
++++ b/pkg/routes/const_plan9.go
+@@ -0,0 +1,24 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package routes
++
++import "syscall"
++
++// Plan 9 errors are strings, so the syscall package defines ENAMETOOLONG
++// as a variable (syscall.ErrorString), not a constant. logs.go compares
++// with ==, which compares the error text.
++var fileNameTooLong = syscall.ENAMETOOLONG

@@ -1,0 +1,135 @@
+diff --git a/pkg/util/net/util.go b/pkg/util/net/util.go
+index 1635e69..d23b161 100644
+--- a/pkg/util/net/util.go
++++ b/pkg/util/net/util.go
+@@ -17,11 +17,9 @@ limitations under the License.
+ package net
+ 
+ import (
+-	"errors"
+ 	"net"
+ 	"reflect"
+ 	"strings"
+-	"syscall"
+ )
+ 
+ // IPNetEqual checks if the two input IPNets are representing the same subnet.
+@@ -41,11 +39,7 @@ func IPNetEqual(ipnet1, ipnet2 *net.IPNet) bool {
+ 
+ // Returns if the given err is "connection reset by peer" error.
+ func IsConnectionReset(err error) bool {
+-	var errno syscall.Errno
+-	if errors.As(err, &errno) {
+-		return errno == syscall.ECONNRESET
+-	}
+-	return false
++	return isConnectionReset(err)
+ }
+ 
+ // Returns if the given err is "http2: client connection lost" error.
+@@ -55,9 +49,5 @@ func IsHTTP2ConnectionLost(err error) bool {
+ 
+ // Returns if the given err is "connection refused" error
+ func IsConnectionRefused(err error) bool {
+-	var errno syscall.Errno
+-	if errors.As(err, &errno) {
+-		return errno == syscall.ECONNREFUSED
+-	}
+-	return false
++	return isConnectionRefused(err)
+ }
+diff --git b/pkg/util/net/util_errno.go b/pkg/util/net/util_errno.go
+new file mode 100644
+index 0000000..4ec4d39
+--- /dev/null
++++ b/pkg/util/net/util_errno.go
+@@ -0,0 +1,40 @@
++//go:build !plan9
++
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package net
++
++import (
++	"errors"
++	"syscall"
++)
++
++func isConnectionReset(err error) bool {
++	var errno syscall.Errno
++	if errors.As(err, &errno) {
++		return errno == syscall.ECONNRESET
++	}
++	return false
++}
++
++func isConnectionRefused(err error) bool {
++	var errno syscall.Errno
++	if errors.As(err, &errno) {
++		return errno == syscall.ECONNREFUSED
++	}
++	return false
++}
+diff --git b/pkg/util/net/util_plan9.go b/pkg/util/net/util_plan9.go
+new file mode 100644
+index 0000000..d9c42ab
+--- /dev/null
++++ b/pkg/util/net/util_plan9.go
+@@ -0,0 +1,43 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package net
++
++import (
++	"errors"
++	"strings"
++	"syscall"
++)
++
++// Plan 9 has no errno. The kernel reports network errors as strings,
++// which the syscall package returns as syscall.ErrorString. The TCP stack
++// (/sys/src/9/ip/tcp.c) closes a conversation with "connection refused"
++// both when a connect is refused and when an established connection
++// receives a reset, so the two cannot be told apart and both functions
++// match that text. Callers treat both conditions as transient.
++
++func isConnectionReset(err error) bool {
++	return hasErrorString(err, "connection refused") || hasErrorString(err, "connection reset")
++}
++
++func isConnectionRefused(err error) bool {
++	return hasErrorString(err, "connection refused")
++}
++
++func hasErrorString(err error, s string) bool {
++	var e syscall.ErrorString
++	return errors.As(err, &e) && strings.Contains(string(e), s)
++}

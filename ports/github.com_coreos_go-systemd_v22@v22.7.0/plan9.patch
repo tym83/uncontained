@@ -1,0 +1,69 @@
+diff --git b/journal/journal_plan9.go b/journal/journal_plan9.go
+new file mode 100644
+index 0000000..b567050
+--- /dev/null
++++ b/journal/journal_plan9.go
+@@ -0,0 +1,37 @@
++// Copyright 2026 CoreOS, Inc.
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Plan 9 has no systemd journal and no unix sockets: the journal is
++// reported as disabled, as on Windows.
++package journal
++
++import (
++	"errors"
++)
++
++func Enabled() bool {
++	return false
++}
++
++func Send(message string, priority Priority, vars map[string]string) error {
++	return errors.New("could not initialize socket to journald")
++}
++
++func StderrIsJournalStream() (bool, error) {
++	return false, nil
++}
++
++func StdoutIsJournalStream() (bool, error) {
++	return false, nil
++}
+diff --git a/journal/journal_unix.go b/journal/journal_unix.go
+index 55cb9eb..5af7fa3 100644
+--- a/journal/journal_unix.go
++++ b/journal/journal_unix.go
+@@ -12,7 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ // Package journal provides write bindings to the local systemd journal.
+ // It is implemented in pure Go and connects to the journal directly over its
+diff --git a/journal/journal_unix_test.go b/journal/journal_unix_test.go
+index b9a600b..857046d 100644
+--- a/journal/journal_unix_test.go
++++ b/journal/journal_unix_test.go
+@@ -12,7 +12,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ package journal_test
+ 

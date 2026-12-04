@@ -1,0 +1,230 @@
+diff --git b/bolt_plan9.go b/bolt_plan9.go
+new file mode 100644
+index 0000000..e6cef1a
+--- /dev/null
++++ b/bolt_plan9.go
+@@ -0,0 +1,179 @@
++package bbolt
++
++import (
++	"io"
++	"os"
++	"strings"
++	"sync"
++	"time"
++	"unsafe"
++
++	"go.etcd.io/bbolt/errors"
++	"go.etcd.io/bbolt/internal/common"
++)
++
++// Plan 9 has no mmap, no flock and no fsync system call. This file
++// emulates the three on top of ordinary file I/O.
++//
++// The mapping is a heap buffer of the mapped size, filled from the file.
++// Every write bbolt makes to the file goes through db.ops.writeAt (page
++// and meta writes in tx.go, the initial meta pages in db.init); mmap
++// wraps that function once per DB so that each write is also copied into
++// the buffer. Readers therefore see the same bytes they would see through
++// a MAP_SHARED mapping. A remap (the database grew) reads the file again.
++// The cost is memory: the process holds the whole mapped size, which is
++// the database size rounded up by mmapSize, in its heap.
++
++// plan9State is the per-DB state that the DB struct has no field for.
++type plan9State struct {
++	lock       *os.File // open lock file holding the DMEXCL lock, nil if not locked
++	isMirrored bool     // db.ops.writeAt is wrapped by mirror
++}
++
++var plan9States sync.Map // *DB -> *plan9State
++
++func plan9StateOf(db *DB) *plan9State {
++	s, _ := plan9States.LoadOrStore(db, &plan9State{})
++	return s.(*plan9State)
++}
++
++// fdatasync flushes written data to a file descriptor.
++//
++// os.File.Sync on Plan 9 is a wstat with a null Dir, which asks the file
++// server to commit the file to stable storage (stat(5)). Plan 9 file
++// servers already treat a write as done when the write returns, so this
++// is the strongest request available and it is cheap.
++func fdatasync(db *DB) error {
++	return db.file.Sync()
++}
++
++// flock acquires the database lock.
++//
++// Plan 9 has no advisory locks. A file with the exclusive-use bit
++// (DMEXCL, os.ModeExclusive) can be open by one client only: a second
++// open fails until the first one is closed (open(5)). bbolt takes the
++// lock on a separate file, <db>.lock, kept open for the life of the DB,
++// so that the database file itself stays readable by Tx.WriteTo and
++// Tx.CopyFile, which reopen it.
++//
++// The lock is released when the file is closed, including when the
++// process dies and the kernel clunks its fids; a stale <db>.lock file
++// left on disk holds no lock. Plan 9 has no shared locks, so a read-only
++// DB takes no lock at all and is not protected from a concurrent writer.
++//
++// The file server enforces the bit. cwfs, gefs and ramfs do; hjfs keeps
++// the bit in the mode but lets a second client open the file, so on hjfs
++// this lock does not keep two writers apart.
++func flock(db *DB, exclusive bool, timeout time.Duration) error {
++	if !exclusive {
++		return nil
++	}
++	var t time.Time
++	if timeout != 0 {
++		t = time.Now()
++	}
++	path := db.path + ".lock"
++	for {
++		f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, os.ModeExclusive|0600)
++		if err == nil {
++			fi, err := f.Stat()
++			if err != nil {
++				_ = f.Close()
++				return err
++			}
++			if fi.Mode()&os.ModeExclusive == 0 {
++				// The file was created by someone else without the bit;
++				// this open holds no lock. Set the bit and open again.
++				_ = f.Close()
++				if err := os.Chmod(path, os.ModeExclusive|fi.Mode().Perm()); err != nil {
++					return err
++				}
++				continue
++			}
++			plan9StateOf(db).lock = f
++			return nil
++		} else if !isExclusiveLocked(err) {
++			return err
++		}
++
++		// If we timed out then return an error.
++		if timeout != 0 && time.Since(t) > timeout-flockRetryTimeout {
++			return errors.ErrTimeout
++		}
++
++		// Wait for a bit and try again.
++		time.Sleep(flockRetryTimeout)
++	}
++}
++
++// isExclusiveLocked reports whether err is the file server's refusal to
++// open an exclusive-use file that is already open: "file is locked"
++// (ramfs, gefs, which prefixes "open/create -- ") or cwfs's Elocked.
++func isExclusiveLocked(err error) bool {
++	return strings.Contains(err.Error(), "locked")
++}
++
++// funlock releases the database lock by closing the lock file.
++func funlock(db *DB) error {
++	s := plan9StateOf(db)
++	f := s.lock
++	s.lock = nil
++	if db.ops.writeAt == nil {
++		// close() clears ops before releasing the lock: the DB is gone.
++		plan9States.Delete(db)
++	}
++	if f == nil {
++		return nil
++	}
++	return f.Close()
++}
++
++// mmap emulates a read-only shared mapping of the data file with a heap
++// buffer of sz bytes.
++func mmap(db *DB, sz int) error {
++	b := make([]byte, sz)
++	if _, err := db.file.ReadAt(b, 0); err != nil && err != io.EOF {
++		return err
++	}
++
++	// Mirror every later write into the buffer. ops.writeAt is set once
++	// in Open, before the first mmap, so it is wrapped once.
++	if s := plan9StateOf(db); db.ops.writeAt != nil && !s.mirrored() {
++		s.mirror(db)
++	}
++
++	db.dataref = b
++	db.data = (*[common.MaxMapSize]byte)(unsafe.Pointer(&b[0]))
++	db.datasz = sz
++	return nil
++}
++
++// munmap drops the buffer.
++func munmap(db *DB) error {
++	db.dataref = nil
++	db.data = nil
++	db.datasz = 0
++	if db.ops.writeAt == nil && db.readOnly {
++		// A read-only DB never reaches funlock: forget it here.
++		plan9States.Delete(db)
++	}
++	return nil
++}
++
++func (s *plan9State) mirrored() bool { return s.isMirrored }
++
++func (s *plan9State) mirror(db *DB) {
++	s.isMirrored = true
++	write := db.ops.writeAt
++	db.ops.writeAt = func(b []byte, off int64) (int, error) {
++		n, err := write(b, off)
++		// Writes happen in the single writable transaction (or in Open)
++		// and remaps happen in the same goroutine, so dataref is stable
++		// here. Bytes past the buffer are not mapped yet; the next remap
++		// reads them from the file.
++		if n > 0 && off < int64(len(db.dataref)) {
++			copy(db.dataref[off:], b[:n])
++		}
++		return n, err
++	}
++}
+diff --git b/mlock_plan9.go b/mlock_plan9.go
+new file mode 100644
+index 0000000..8b46154
+--- /dev/null
++++ b/mlock_plan9.go
+@@ -0,0 +1,19 @@
++package bbolt
++
++import "errors"
++
++// Plan 9 has no mlock: the database is held in an ordinary heap buffer
++// (see bolt_plan9.go) and the kernel offers no way to pin it in memory.
++// Options.Mlock is opt-in, so it is reported as an error rather than
++// silently ignored.
++var errMlockPlan9 = errors.New("mlock is not supported on plan9")
++
++// mlock locks memory of db file
++func mlock(_ *DB, _ int) error {
++	return errMlockPlan9
++}
++
++// munlock unlocks memory of db file
++func munlock(_ *DB, _ int) error {
++	return errMlockPlan9
++}
+diff --git a/mlock_unix.go b/mlock_unix.go
+index 9a0fd33..4e20842 100644
+--- a/mlock_unix.go
++++ b/mlock_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ package bbolt
+ 
+diff --git a/unix_test.go b/unix_test.go
+index ac53ad5..2c4a26c 100644
+--- a/unix_test.go
++++ b/unix_test.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ package bbolt_test
+ 
