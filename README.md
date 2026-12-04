@@ -50,8 +50,8 @@ export KUBECONFIG=./data/admin.kubeconfig
 kubectl api-resources            # no pods, nodes or services
 
 # A machine: a per-machine token in a join link (add --qr for a QR code).
-kubectl uncontained join laptop --server https://cp.example.com:6443
-uncontained-agent -join 'uncontained://join?...'
+kubectl uncontained join laptop --server https://cp.example.com:6443 > laptop.join
+uncontained-agent -join-file laptop.join   # the link stays out of the process list
 
 kubectl get machines -o wide
 kubectl apply -f examples/hello.yaml

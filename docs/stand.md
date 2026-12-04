@@ -18,7 +18,7 @@ Secrets (`admin.kubeconfig`, `ca.crt`) and the kubectl plugin go to
 
 Machines outside the cluster join through the tunnel:
 
-- a laptop: `uncontained-agent -join "$(kubectl uncontained join laptop --server https://<tunnel> --no-ca)"`;
+- a laptop: `kubectl uncontained join laptop --server https://<tunnel> --no-ca > laptop.join` and `uncontained-agent -join-file laptop.join`;
 - GitHub-hosted Windows and macOS runners: `gh workflow run stand-agent`,
   authenticated by their OIDC token (see `github-oidc.md`);
 - a phone: see `android.md`.

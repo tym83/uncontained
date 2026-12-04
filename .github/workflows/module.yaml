@@ -47,8 +47,8 @@ jobs:
           set -euo pipefail
           export KUBECONFIG=/opt/unc/admin.kubeconfig PATH=/opt/unc/bin:/opt/unc/ours:$PATH
           n=$(hostname | tr A-Z a-z)
-          link=$(kubectl-uncontained join $n)
-          systemd-run --quiet --unit unc-agent /opt/unc/ours/uncontained-agent -join "$link" -state-dir /var/lib/unc-agent
+          (umask 077; kubectl-uncontained join $n > /opt/unc/agent.join)
+          systemd-run --quiet --unit unc-agent /opt/unc/ours/uncontained-agent -join-file /opt/unc/agent.join -state-dir /var/lib/unc-agent
           kubectl wait --for=jsonpath="{.status.conditions[0].status}"=True machine/$n --timeout=90s
           cat <<EOF | kubectl apply -f -
         apiVersion: uncontained.dev/v1alpha1

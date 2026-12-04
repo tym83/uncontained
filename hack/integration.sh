@@ -23,8 +23,8 @@ echo "## api-resources"
 kubectl api-resources | tee "$LOG/api-resources.txt"
 if grep -E '^(pods|nodes|services) ' "$LOG/api-resources.txt"; then echo "unexpected container resources"; exit 1; fi
 echo "## join and start an agent"
-LINK=$("$BIN/kubectl-uncontained" join ci-linux)
-"$BIN/uncontained-agent" -join "$LINK" -state-dir "$W/agent" >"$LOG/agent.log" 2>&1 &
+(umask 077; "$BIN/kubectl-uncontained" join ci-linux > "$W/join")
+"$BIN/uncontained-agent" -join-file "$W/join" -state-dir "$W/agent" >"$LOG/agent.log" 2>&1 &
 kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/ci-linux --timeout=60s
 kubectl get machines -o wide
 echo "## program"

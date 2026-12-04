@@ -28,7 +28,8 @@ func main() {
 		tokenFile   = flag.String("token-file", "", "file with the bearer token")
 		caFile      = flag.String("ca-file", "", "PEM file with the CA to trust (default: system roots)")
 		insecure    = flag.Bool("insecure-skip-tls-verify", false, "do not verify the server certificate (testing only)")
-		joinLink    = flag.String("join", "", "uncontained://join link with server, token, CA and name")
+		joinLink    = flag.String("join", "", "uncontained://join link with server, token, CA and name (visible in the process list: prefer -join-file or $UNC_JOIN)")
+		joinFile    = flag.String("join-file", "", "file with the uncontained://join link")
 		name        = flag.String("name", "", "Machine name (default: host name)")
 		labels      = flag.String("labels", "", "extra Machine labels, k=v,k2=v2")
 		heartbeat   = flag.Duration("heartbeat", 10*time.Second, "heartbeat interval")
@@ -59,8 +60,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if *joinLink != "" {
-		l, err := join.Parse(*joinLink)
+	link, err := joinLinkFrom(*joinLink, *joinFile)
+	if err != nil {
+		log.Fatalf("join link: %v", err)
+	}
+	if link != "" {
+		l, err := join.Parse(link)
 		if err != nil {
 			log.Fatalf("join link: %v", err)
 		}
@@ -73,7 +78,7 @@ func main() {
 		}
 	}
 	if cfg.Server == "" || cfg.Token == "" {
-		log.Fatal("need -server and -token (or -token-file), or -join")
+		log.Fatal("need -server and -token (or -token-file), or -join-file (or -join, or $UNC_JOIN)")
 	}
 	c, err := kube.New(cfg)
 	if err != nil {
@@ -95,4 +100,24 @@ func main() {
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
+}
+
+// joinLinkFrom returns the join link from -join, -join-file or $UNC_JOIN,
+// in that order. A link carries a token, so the file and the environment
+// keep it out of the process list; the variable is cleared so that
+// processes the agent starts do not inherit it.
+func joinLinkFrom(flagValue, file string) (string, error) {
+	if flagValue != "" {
+		return flagValue, nil
+	}
+	if file != "" {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	v := os.Getenv("UNC_JOIN")
+	_ = os.Unsetenv("UNC_JOIN")
+	return strings.TrimSpace(v), nil
 }

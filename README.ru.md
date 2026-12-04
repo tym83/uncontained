@@ -52,8 +52,8 @@ export KUBECONFIG=./data/admin.kubeconfig
 kubectl api-resources            # ни подов, ни нод, ни сервисов
 
 # Машина: собственный токен в ссылке для подключения (--qr покажет QR-код).
-kubectl uncontained join laptop --server https://cp.example.com:6443
-uncontained-agent -join 'uncontained://join?...'
+kubectl uncontained join laptop --server https://cp.example.com:6443 > laptop.join
+uncontained-agent -join-file laptop.join   # ссылка не попадает в список процессов
 
 kubectl get machines -o wide
 kubectl apply -f examples/hello.yaml
