@@ -71,12 +71,16 @@ func devtoolsDial(ctx context.Context) (net.Conn, error) {
 		c.Close()
 		return nil, fmt.Errorf("helper: %w", err)
 	}
-	switch strings.TrimSpace(line) {
-	case "OK":
+	line = strings.TrimSpace(line)
+	switch {
+	case line == "OK":
 		_ = c.SetDeadline(time.Time{})
 		return c, nil
-	case "NOCHROME":
+	case strings.HasPrefix(line, "NOCHROME"):
 		c.Close()
+		if why := strings.TrimSpace(strings.TrimPrefix(line, "NOCHROME")); why != "" {
+			return nil, fmt.Errorf("%w (%s)", errNoChrome, why)
+		}
 		return nil, errNoChrome
 	}
 	c.Close()

@@ -58,7 +58,11 @@ sleep 3; P=$(port)
 echo "wireless debugging port: $P"
 adb shell am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
 sleep 3
-dump | tap '^Wireless debugging$'
+for i in $(seq 8); do
+  dump > "$E/developer-options.xml"
+  tap '^Wireless debugging$' < "$E/developer-options.xml" 2>/dev/null && break
+  adb shell input swipe 500 1500 500 700 300; sleep 1
+done
 sleep 3
 dump > "$E/wireless-debugging.xml"
 tap 'Pair device with pairing code' < "$E/wireless-debugging.xml"

@@ -34,6 +34,10 @@ adb shell "am start -W -a android.intent.action.VIEW -d '$LINK' $PKG"
 kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/pixel-emulator --timeout=180s || {
   adb logcat -d -s uncontained-agent:V uncontained:V | tail -50; exit 1; }
 kubectl get machine pixel-emulator -o jsonpath='{.status.capabilities}{"\n"}{.status.conditions}{"\n"}'
+# Diagnostics: is Chrome's DevTools socket there, and does adb reach it?
+adb shell grep -a devtools_remote /proc/net/unix || echo "no devtools socket"
+adb forward tcp:19222 localabstract:chrome_devtools_remote && curl -s -m 5 http://127.0.0.1:19222/json/version || echo "adb forward to Chrome failed"
+adb forward --remove tcp:19222 || true
 
 # The runner: an agent with headless Chrome.
 "$BIN/uncontained-agent" -join "$("$BIN/kubectl-uncontained" join runner --server https://127.0.0.1:16443)" \

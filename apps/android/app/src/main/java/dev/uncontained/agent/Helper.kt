@@ -55,7 +55,8 @@ object Helper {
             try {
                 chrome.connect(LocalSocketAddress("chrome_devtools_remote", LocalSocketAddress.Namespace.ABSTRACT))
             } catch (e: Exception) {
-                client.getOutputStream().write("NOCHROME\n".toByteArray())
+                val why = (e.message ?: e.javaClass.simpleName).replace('\n', ' ')
+                client.getOutputStream().write("NOCHROME $why\n".toByteArray())
                 return
             }
             client.getOutputStream().write("OK\n".toByteArray())

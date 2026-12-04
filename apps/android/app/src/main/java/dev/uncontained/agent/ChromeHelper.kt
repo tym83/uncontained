@@ -85,8 +85,8 @@ object ChromeHelper {
             val line = s.getInputStream().bufferedReader().readLine()
             when (line) {
                 "OK" -> "running"
-                "NOCHROME" -> "running, Chrome is not open"
-                else -> null
+                null -> null
+                else -> if (line.startsWith("NOCHROME")) "running, Chrome is not open" else null
             }
         }
     } catch (_: Exception) {
