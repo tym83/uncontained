@@ -28,6 +28,9 @@ rules:
 - apiGroups: [""]
   resources: [namespaces, serviceaccounts, resourcequotas]
   verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [resourcequotas/status]
+  verbs: [update]
 - apiGroups: [admissionregistration.k8s.io]
   resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations,
               validatingadmissionpolicies, validatingadmissionpolicybindings,

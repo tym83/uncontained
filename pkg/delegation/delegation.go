@@ -127,6 +127,10 @@ func (d *delegator) wrap(next http.Handler) http.Handler {
 				return
 			}
 			if b := t.backendForGVR(info.APIGroup, info.APIVersion, info.Resource); b != nil {
+				if info.Resource == "podcertificaterequests" && info.Subresource == "" && info.Verb == "create" {
+					d.pcrCreate(w, r, b, info)
+					return
+				}
 				b.proxy(w, r)
 				return
 			}

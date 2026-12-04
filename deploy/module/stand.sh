@@ -193,6 +193,9 @@ core() {
     --tls-san "$IP,10.112.0.1,kubernetes,kubernetes.default,kubernetes.default.svc,kubernetes.default.svc.cluster.local" \
     --client-ca-file $S/core/ca.crt \
     --proxy-client-cert-file $S/pki/front-proxy-client.crt --proxy-client-key-file $S/pki/front-proxy-client.key \
+    --requestheader-client-ca-file $S/fp/ca.crt --requestheader-allowed-names front-proxy-client \
+    --requestheader-username-headers X-Remote-User --requestheader-group-headers X-Remote-Group \
+    --requestheader-extra-headers-prefix X-Remote-Extra- \
     --service-account-max-token-expiration=8760h \
     --service-account-issuer $ISSUER
   for _ in $(seq 1 60); do [ -f $S/core/admin.kubeconfig ] && break; sleep 1; done

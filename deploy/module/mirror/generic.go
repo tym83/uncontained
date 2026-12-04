@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"reflect"
+	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,6 +40,11 @@ type copier struct {
 	gvr    schema.GroupVersionResource
 	status bool
 	mod    dynamic.Interface
+	core   dynamic.Interface
+	// written is the status last copied into the module, per object: a
+	// different status in the module was written by the module itself
+	// (quota admission charging a new pod) and goes back to the core.
+	written sync.Map
 }
 
 // startGeneric starts a copier for every resource above that both the
@@ -55,7 +61,7 @@ func startGeneric(ctx context.Context, coreDyn, modDyn dynamic.Interface, coreDi
 			klog.InfoS("module does not serve resource, not copying", "resource", gvr.String())
 			continue
 		}
-		cp := &copier{gvr: gvr, status: c.status, mod: modDyn}
+		cp := &copier{gvr: gvr, status: c.status, mod: modDyn, core: coreDyn}
 		inf := f.ForResource(gvr).Informer()
 		_, _ = inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
 			AddFunc:    func(o any) { cp.apply(ctx, o.(*unstructured.Unstructured)) },
@@ -71,6 +77,17 @@ func startGeneric(ctx context.Context, coreDyn, modDyn dynamic.Interface, coreDi
 		})
 		synced = append(synced, inf.HasSynced)
 		klog.InfoS("copying from the core into the module", "resource", gvr.String())
+		if c.status {
+			back := dynamicinformer.NewFilteredDynamicSharedInformerFactory(modDyn, 10*time.Minute, "", func(o *metav1.ListOptions) {
+				o.LabelSelector = managedBy + "=true"
+			})
+			bi := back.ForResource(gvr).Informer()
+			_, _ = bi.AddEventHandler(cache.ResourceEventHandlerFuncs{
+				UpdateFunc: func(_, o any) { cp.statusBack(ctx, o.(*unstructured.Unstructured)) },
+			})
+			back.Start(ctx.Done())
+			synced = append(synced, bi.HasSynced)
+		}
 	}
 	f.Start(ctx.Done())
 	return synced
@@ -158,12 +175,41 @@ func (c *copier) apply(ctx context.Context, src *unstructured.Unstructured) {
 		return
 	}
 	st, ok := src.Object["status"]
-	if !ok || reflect.DeepEqual(cur.Object["status"], st) {
+	if !ok {
+		return
+	}
+	c.written.Store(name, st)
+	if reflect.DeepEqual(cur.Object["status"], st) {
 		return
 	}
 	cur.Object["status"] = st
 	_, err = cl.UpdateStatus(ctx, cur, metav1.UpdateOptions{})
 	logErr(err, "update status "+c.gvr.Resource, name)
+}
+
+// statusBack copies a status the module wrote itself into the core.
+func (c *copier) statusBack(ctx context.Context, m *unstructured.Unstructured) {
+	name := m.GetNamespace() + "/" + m.GetName()
+	st, ok := m.Object["status"]
+	if !ok {
+		return
+	}
+	if w, ok := c.written.Load(name); ok && reflect.DeepEqual(w, st) {
+		return
+	}
+	cl := c.core.Resource(c.gvr).Namespace(m.GetNamespace())
+	cur, err := cl.Get(ctx, m.GetName(), metav1.GetOptions{})
+	if err != nil {
+		logErr(err, "get core "+c.gvr.Resource, name)
+		return
+	}
+	if reflect.DeepEqual(cur.Object["status"], st) {
+		return
+	}
+	cur.Object["status"] = st
+	c.written.Store(name, st)
+	_, err = cl.UpdateStatus(ctx, cur, metav1.UpdateOptions{})
+	logErr(err, "update core status "+c.gvr.Resource, name)
 }
 
 func sameContent(cur, want *unstructured.Unstructured) bool {
