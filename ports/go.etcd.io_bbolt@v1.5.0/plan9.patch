@@ -219,12 +219,12 @@ index 9a0fd33..4e20842 100644
  package bbolt
  
 diff --git a/unix_test.go b/unix_test.go
-index ac53ad5..2c4a26c 100644
+index 0c81366..0abdd1c 100644
 --- a/unix_test.go
 +++ b/unix_test.go
 @@ -1,4 +1,4 @@
--//go:build !windows
-+//go:build !windows && !plan9
+-//go:build !windows && !illumos
++//go:build !windows && !illumos && !plan9
  
  package bbolt_test
  
