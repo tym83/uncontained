@@ -62,30 +62,31 @@ Chrome on the phone can be the machine of a `google-chrome` Program
 another one, the same as between desktop machines. Two things stand in
 the way of an ordinary app. It cannot start activities from the
 background, and Chrome's DevTools socket (`localabstract:chrome_devtools_remote`)
-accepts only the shell user, root and Chrome itself. The app solves both
-as follows:
+is closed to it: Chrome accepts only the shell user, root and itself, and
+SELinux lets only adbd connect to another app's socket, so even a helper
+running as the shell user is refused. The app solves both as follows:
 
 - tabs are opened with VIEW intents to `com.android.chrome`, one new tab
   per page, sent by the foreground service. Android lets a service start
   an activity only when the app may display over other apps; without that
   permission each page arrives as a notification that opens it on a tap;
-- tabs are read by a helper that runs as the shell user. The app pairs
-  once with **Wireless debugging** (Android 11 and later), using the adb
-  pairing protocol implemented in the agent (`pkg/adb`), and starts the
-  helper over that adb connection with `app_process` and the APK's class
-  path, the way Shizuku starts its server. The helper proxies the DevTools
-  socket to a random loopback port and accepts only clients that present
-  a random token known to the app, so other apps on the phone cannot reach
-  Chrome through it. The agent reads the tab list over this connection
-  with the same code as on macOS, Linux and Windows.
+- tabs are read through adbd. The app pairs once with **Wireless
+  debugging** (Android 11 and later) using the adb pairing protocol, which
+  the agent implements in `pkg/adb` (TLS 1.3, SPAKE2 and AES-GCM, written
+  from the AOSP sources). The agent then connects to adbd on the phone with
+  the paired key and asks it to open the DevTools socket, the same way
+  `adb forward` does, and reads the tab list over this stream with the code
+  it uses on macOS, Linux and Windows. The key stays in the app's private
+  storage; the Wireless debugging port, which changes every time it is
+  turned on, is found over mDNS.
 
 The phone advertises `app:google-chrome@<major version>` from the package
-manager. A reboot ends the helper; until the user re-pairs, the capability
-reads `app:google-chrome@<major>;restore-only`, the Machine has the
-condition `ChromeDevTools=False`, and the app shows the helper as not
-running with a **Re-pair** button. In that state the phone still receives
-tabs but sends no checkpoints, so a later move starts from the tabs it was
-given.
+manager. A reboot turns Wireless debugging off; until the user turns it on
+again, the capability reads `app:google-chrome@<major>;restore-only`, the
+Machine has the condition `ChromeDevTools=False`, and the app shows that
+tabs can be restored but not saved, with a **Re-pair** button. In that
+state the phone still receives tabs but sends no checkpoints, so a later
+move starts from the tabs it was given.
 
 ### Setting it up on a phone
 
@@ -101,15 +102,14 @@ given.
    code**, type the six digits from the dialog and send. Alternatively,
    open the app in split screen and type the code (and, if it is not found,
    the port shown in the dialog) into the fields under **Chrome**.
-5. The notification reports that Chrome access is ready, and the app shows
-   the helper as running. `kubectl get machine pixel -o jsonpath='{.status.capabilities}'`
-   lists `app:google-chrome@<major>` without `;restore-only`.
+5. The notification reports that Chrome access is ready, and within half a
+   minute the app shows that tabs are saved and restored on this phone.
+   `kubectl get machine pixel -o jsonpath='{.status.capabilities}'` lists
+   `app:google-chrome@<major>` without `;restore-only`.
 
-After a reboot, turn Wireless debugging on again and tap **Re-pair**: the
-pairing is kept, so the app only needs the connection to start the helper;
-if the phone has forgotten the app, it asks for a new code. Over USB the
-same helper can be started from a computer:
-`adb shell sh /sdcard/Android/data/dev.uncontained.agent/files/start-helper.sh`.
+After a reboot, turn Wireless debugging on again. The pairing is kept, so
+the app picks up the new port by itself; **Re-pair** asks for a code only
+if the phone has forgotten the app.
 
 ### How it is tested
 
@@ -119,12 +119,12 @@ turns on Wireless debugging, reads the pairing code and port from the
 screen and runs the `pkg/adb` tests on the emulator against its real
 adbd: an unpaired key is refused, pairing succeeds, and a command run
 through the new connection reports `uid=2000(shell)`.
-`hack/android-chrome-e2e.sh` then moves Chrome from headless Chrome on
-the Linux runner to the emulator and back and checks that the runner ends
-with the original tabs plus one opened on the emulator. On the emulator
-the helper is started over the runner's adb with the script the app
-writes, which runs the same command the app sends over Wireless debugging.
-The recording is `docs/casts/10b-chrome-android`.
+`hack/android-chrome-e2e.sh` then pairs the app the same way, passing the
+code it reads from the screen to the app as a user would type it, and
+moves Chrome from headless Chrome on the Linux runner to the emulator and
+back. It checks that the runner ends with the original tabs plus one
+opened by hand on the emulator. The recording is
+`docs/casts/10b-chrome-android`.
 
 ## Recording the phone
 

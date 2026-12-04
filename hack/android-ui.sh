@@ -50,24 +50,30 @@ wireless_debugging_on() {
   sleep 3; adb_wifi_port
 }
 
-# pairing_code opens "Pair device with pairing code" and prints "CODE PORT".
+# tap_scroll finds a node whose text matches $1, scrolling down if needed.
+tap_scroll() {
+  local i size w h
+  size=$(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1); w=${size%x*}; h=${size#*x}
+  for i in $(seq 12); do
+    dump > "$E/ui-last.xml"
+    tap "$1" < "$E/ui-last.xml" 2>/dev/null && return 0
+    adb shell input swipe $((w / 2)) $((h * 7 / 10)) $((w / 2)) $((h * 3 / 10)) 300; sleep 1
+  done
+  echo "no node matching $1 after scrolling" >&2; return 1
+}
+
+# pairing_code opens Settings → System → Developer options → Wireless
+# debugging → "Pair device with pairing code" and prints "CODE PORT".
 pairing_code() {
-  local tag=$1 i
-  adb shell am start -n 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity' \
-    --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
-  sleep 3
-  for i in $(seq 10); do
-    dump > "$E/$tag-developer-options.xml"
-    tap '^Wireless debugging$' < "$E/$tag-developer-options.xml" 2>/dev/null && break
-    adb shell input swipe 500 1500 500 700 300; sleep 1
-  done
-  sleep 3
-  for i in $(seq 5); do
-    dump > "$E/$tag-wireless-debugging.xml"
-    tap 'Pair device with pairing code' < "$E/$tag-wireless-debugging.xml" 2>/dev/null && break
-    sleep 2
-  done
-  sleep 3
+  local tag=$1
+  adb shell am force-stop com.android.settings
+  adb shell am start -W -a android.settings.SETTINGS >/dev/null
+  sleep 2
+  tap_scroll '^System$' && sleep 2
+  tap_scroll '^Developer options$' && sleep 3
+  tap_scroll '^Wireless debugging$' && sleep 3
+  dump > "$E/$tag-wireless-debugging.xml"
+  tap_scroll 'Pair device with pairing code' && sleep 3
   dump > "$E/$tag-pairing-dialog.xml"
   adb exec-out screencap -p > "$E/$tag-pairing-dialog.png"
   python3 -c '
