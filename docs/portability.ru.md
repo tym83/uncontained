@@ -42,6 +42,8 @@ GOWORK=$PWD/.ports/go.work CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build ./cmd
 | `github.com/coreos/go-systemd/v22` v22.7.0 | `netbsd.patch` | NetBSD | 4 | В `daemon/sdnotify` NetBSD получает заглушку систем, отличных от Unix, потому что в `golang.org/x/sys/unix` для NetBSD нет `CLOCK_MONOTONIC`. | да; другой путь — добавить константу в `x/sys` |
 | `k8s.io/apiserver` v0.37.3 | `illumos.patch` | illumos | 37 | В `pkg/server/options`: в illumos нет `SO_REUSEPORT`, поэтому `serving_illumos.go` выставляет `SO_REUSEADDR`, а на `--permit-port-sharing` отвечает ошибкой. | да |
 | `k8s.io/mount-utils` v0.37.3 | `illumos.patch` | illumos | 5 | В illumos нет `syscall.F_OK`, и обозначаемый ею ноль объявлен в самом пакете. | да |
+| `go.etcd.io/etcd/client/pkg/v3` v3.7.0 | `solaris-ofd-lock.patch` | illumos | 93 | `fileutil/lock_solaris.go` берёт блокировки описания открытого файла (`F_OFD_SETLK`, `F_OFD_SETLKW`), которые, как в Linux, принадлежат открытому файлу; если система их не знает, остаются блокировки POSIX. Добавлен тест. | готово, см. ниже |
+| `go.etcd.io/etcd/client/pkg/v3` v3.7.0 | `statvfs-prealloc.patch` | illumos, FreeBSD, OpenBSD, NetBSD | 180 | `fileutil/preallocate_unsupported.go` перед удлинением файла через `ftruncate` сравнивает прирост со свободным местом из `statvfs`/`statfs` и сразу возвращает `ENOSPC`. Добавлен тест. | готово, см. ниже |
 | `go.etcd.io/bbolt` v1.5.0 | `bsd-illumos.patch` | FreeBSD, illumos | 4 | Затрагивает только тесты: во FreeBSD поле `Rlimit.Cur` имеет тип `int64`, а в illumos нет `RLIMIT_MEMLOCK`. | да |
 | `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 50 | В `pkg/v1/remote` условие повтора запроса сравнивает ошибку с `syscall.EPIPE` и `ECONNRESET`, которых в Plan 9 нет; там оно смотрит на текст ошибки. | да |
 | `github.com/docker/cli` v29.7.2 | `plan9.patch` | Plan 9 | 14 | В `cli/config/configfile` копирование владельца файла опирается на `syscall.Stat_t`; в Plan 9 копируются только права доступа. Конфигурацию Docker CLI импортирует пакет `authn` из go-containerregistry, поэтому она попадает в агент, хотя агент ею не пользуется. | да |
@@ -156,23 +158,46 @@ Plan 9 это имя пользователя, которое назначает
 фиксация транзакции ждёт читателя в базе размером 1 ГиБ, и ограничен по
 времени, а реплицируемый диск стенда иногда не укладывается в этот предел.
 
-В illumos тесты fileutil `TestLockAndUnlock` и
-`TestPurgeFileHoldingLockFile` ожидают ошибку «file already locked» при
-повторной блокировке файла тем же процессом. Здесь etcd блокирует файлы
-через `fcntl(F_SETLK)` (`lock_solaris.go`), а такие блокировки POSIX
-принадлежат процессу, поэтому повторная блокировка из того же процесса
-проходит успешно. Между процессами блокировка работает, а именно на это
-etcd и полагается, когда не пускает второй экземпляр в свой каталог данных.
+До правок etcd в illumos падали тесты fileutil `TestLockAndUnlock` и
+`TestPurgeFileHoldingLockFile`. Они ожидают ошибку «file already locked»
+при повторной блокировке файла тем же процессом, а etcd блокировал файлы
+через `fcntl(F_SETLK)`, и такие блокировки POSIX принадлежат процессу,
+поэтому повторная блокировка проходила. Это исправляет
+`solaris-ofd-lock.patch`.
 
-В illumos тесты wal `TestFilePipelineFailPreallocate` и
-`TestCreateFailFromNoSpaceLeft` ждут ошибки «no space left on device» при
-выделении места заранее. На системах, кроме Linux и macOS, etcd выделяет
-место, удлиняя файл через `ftruncate`, а ZFS в этом случае создаёт
-разреженный файл любого размера, поэтому ошибка не возникает. Переполнение
-диска обнаружится позже, при записи.
+Там же падали тесты wal `TestFilePipelineFailPreallocate` и
+`TestCreateFailFromNoSpaceLeft`, которые ждут ошибки «no space left on
+device» при выделении места заранее. На системах, кроме Linux и macOS,
+etcd выделял место, удлиняя файл через `ftruncate`, а ZFS в этом случае
+создаёт разреженный файл любого размера, и ошибка не возникала. Это
+исправляет `statvfs-prealloc.patch`.
 
 Первые прогоны на OpenBSD и OmniOS с 4 ГиБ памяти завершились аварийно
 из-за нехватки памяти в тестах bbolt, которые отображают в память 1 ГиБ и
 больше: illumos резервирует пространство подкачки под каждое отображение,
 а каталог `/tmp` там хранится в памяти. С 8 ГиБ и `TMPDIR=/var/tmp` эти
 тесты проходят.
+
+### После правок etcd
+
+Тесты fileutil и wal прогнаны ещё раз, с `solaris-ofd-lock.patch` и
+`statvfs-prealloc.patch`, от имени обычного пользователя (кроме FreeBSD), поэтому
+выполняется и тест, который под root пропускается. В fileutil теперь на
+два теста больше: по одному на каждую правку.
+
+| Система | fileutil до | fileutil после | wal до | wal после |
+|---|---|---|---|---|
+| OmniOS r151060 | 13 / 2 / 1 | 18 / 0 / 0 | 80 / 2 / 0 | 82 / 0 / 0 |
+| FreeBSD 15.0 | 15 / 0 / 1 | 16 / 0 / 1 (под root) | 82 / 0 / 0 | 82 / 0 / 0 |
+| OpenBSD 8.0 | 15 / 0 / 1 | 17 / 0 / 0 | 82 / 0 / 0 | 82 / 0 / 0 |
+| NetBSD 10.1 | 15 / 0 / 1 | 17 / 0 / 0 | 82 / 0 / 0 | 82 / 0 / 0 |
+
+## Предлагаемые изменения в etcd
+
+Обе правки написаны и для ветки `main` проекта etcd: это отдельные коммиты,
+каждый со своим тестом, в ветках
+[`tym83/etcd:fileutil-ofd-lock`](https://github.com/tym83/etcd/tree/fileutil-ofd-lock)
+и
+[`tym83/etcd:fileutil-prealloc-enospc`](https://github.com/tym83/etcd/tree/fileutil-prealloc-enospc).
+Запросы на слияние в etcd пока не открыты; черновики их описаний на
+английском приведены в [portability.md](portability.md#proposed-changes-to-etcd).
