@@ -38,6 +38,8 @@ Changed lines are added plus removed lines, without context.
 | `github.com/coreos/go-systemd/v22` v22.7.0 | `netbsd.patch` | NetBSD | 4 | `daemon/sdnotify`: NetBSD gets the stub of non-Unix systems, because `golang.org/x/sys/unix` has no `CLOCK_MONOTONIC` for NetBSD. | yes; the alternative is the constant in `x/sys` |
 | `k8s.io/apiserver` v0.37.3 | `illumos.patch` | illumos | 37 | `pkg/server/options`: illumos has no `SO_REUSEPORT`; `serving_illumos.go` sets `SO_REUSEADDR` and answers `--permit-port-sharing` with an error. | yes |
 | `k8s.io/mount-utils` v0.37.3 | `illumos.patch` | illumos | 5 | `syscall.F_OK` does not exist on illumos; the constant 0 it stands for is named locally. | yes |
+| `go.etcd.io/etcd/client/pkg/v3` v3.7.0 | `solaris-ofd-lock.patch` | illumos | 93 | `fileutil/lock_solaris.go`: open file description locks (`F_OFD_SETLK`, `F_OFD_SETLKW`), which belong to the open file as on Linux, with POSIX record locks as the fallback where the system rejects them; a test. | ready, see below |
+| `go.etcd.io/etcd/client/pkg/v3` v3.7.0 | `statvfs-prealloc.patch` | illumos, FreeBSD, OpenBSD, NetBSD | 180 | `fileutil/preallocate_unsupported.go`: before extending a file with `ftruncate`, compare the growth with the free space from `statvfs`/`statfs` and return `ENOSPC` early; a test. | ready, see below |
 | `go.etcd.io/bbolt` v1.5.0 | `bsd-illumos.patch` | FreeBSD, illumos | 4 | Tests only: `Rlimit.Cur` is `int64` on FreeBSD, and illumos has no `RLIMIT_MEMLOCK`. | yes |
 | `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 50 | `pkg/v1/remote`: the retry predicate compares errors with `syscall.EPIPE` and `ECONNRESET`, which Plan 9 does not have; there it looks at the error strings. | yes |
 | `github.com/docker/cli` v29.7.2 | `plan9.patch` | Plan 9 | 14 | `cli/config/configfile`: copying file ownership uses `syscall.Stat_t`; on Plan 9 only the mode is copied. go-containerregistry's `authn` package imports the Docker CLI configuration, so it is linked even though the agent does not use it. | yes |
@@ -96,18 +98,83 @@ Counts include subtests. What failed, and why:
   failed in one of three runs and passed in the other two: it measures how
   long a commit waits for a reader on a 1 GiB database and has a time
   limit, which the stand's replicated disk sometimes exceeds.
-- illumos, fileutil `TestLockAndUnlock` and `TestPurgeFileHoldingLockFile`:
-  etcd locks files with `fcntl(F_SETLK)` on illumos
-  (`lock_solaris.go`), and POSIX record locks belong to the process, so a
-  second lock taken by the same process succeeds where the test expects
-  "file already locked". Between processes, which is what etcd relies on
-  to keep a second etcd away from its data directory, the lock works.
+- illumos, fileutil `TestLockAndUnlock` and `TestPurgeFileHoldingLockFile`
+  (before the etcd patches): etcd locked files with `fcntl(F_SETLK)` on
+  illumos, and POSIX record locks belong to the process, so a second lock
+  taken by the same process succeeded where the test expects "file already
+  locked". Fixed by `solaris-ofd-lock.patch`.
 - illumos, wal `TestFilePipelineFailPreallocate` and
-  `TestCreateFailFromNoSpaceLeft`: on systems other than Linux and macOS
-  etcd preallocates by extending the file with `ftruncate`, and on ZFS that
-  creates a sparse file of any size, so the expected "no space left on
-  device" never comes. A full disk shows up later, on write.
+  `TestCreateFailFromNoSpaceLeft` (before the etcd patches): on systems
+  other than Linux and macOS etcd preallocates by extending the file with
+  `ftruncate`, and on ZFS that creates a sparse file of any size, so the
+  expected "no space left on device" never came. Fixed by
+  `statvfs-prealloc.patch`.
 - The first runs on OpenBSD and OmniOS with 4 GiB ran out of memory in
   bbolt tests that map 1 GiB and more (illumos reserves swap for every
   mapping, and `/tmp` there lives in memory); with 8 GiB and `TMPDIR=/var/tmp`
   they pass.
+
+### After the etcd patches
+
+fileutil and wal again, with `solaris-ofd-lock.patch` and
+`statvfs-prealloc.patch`, as an unprivileged user except on FreeBSD (so the test that skips
+as root runs too). fileutil has two more tests than before: one per patch.
+
+| System | fileutil before | fileutil after | wal before | wal after |
+|---|---|---|---|---|
+| OmniOS r151060 | 13 / 2 / 1 | 18 / 0 / 0 | 80 / 2 / 0 | 82 / 0 / 0 |
+| FreeBSD 15.0 | 15 / 0 / 1 | 16 / 0 / 1 (as root) | 82 / 0 / 0 | 82 / 0 / 0 |
+| OpenBSD 8.0 | 15 / 0 / 1 | 17 / 0 / 0 | 82 / 0 / 0 | 82 / 0 / 0 |
+| NetBSD 10.1 | 15 / 0 / 1 | 17 / 0 / 0 | 82 / 0 / 0 | 82 / 0 / 0 |
+
+## Proposed changes to etcd
+
+Both patches are also written against etcd `main` as separate commits
+with a test each, in the branches
+[`tym83/etcd:fileutil-ofd-lock`](https://github.com/tym83/etcd/tree/fileutil-ofd-lock)
+and
+[`tym83/etcd:fileutil-prealloc-enospc`](https://github.com/tym83/etcd/tree/fileutil-prealloc-enospc).
+No pull request has been opened upstream; these are the drafts.
+
+### Draft 1: client/pkg/fileutil: use open file description locks on illumos
+
+> `lock_solaris.go` takes POSIX record locks with `F_SETLK`/`F_SETLKW`.
+> Such locks belong to the process, not to the open file, so a process can
+> lock the same file twice: a second `TryLockFile` on a locked file returns
+> success instead of `ErrLocked`. `TestLockAndUnlock` and
+> `TestPurgeFileHoldingLockFile` fail on illumos for this reason.
+>
+> illumos has had open file description locks (`F_OFD_SETLK`,
+> `F_OFD_SETLKW`) since 2015; `golang.org/x/sys/unix` defines them for
+> solaris/illumos. They behave like the OFD locks `lock_linux.go` already
+> uses: the lock belongs to the open file, and a second open of the same
+> file conflicts even in the same process. This change uses them and falls
+> back to `F_SETLK`/`F_SETLKW` when the system rejects the command with
+> `EINVAL` (Oracle Solaris, older illumos). `EAGAIN` and `EACCES`, both of
+> which `fcntl` may return for a conflicting lock, map to `ErrLocked`.
+>
+> Tested on OmniOS r151060: `client/pkg/fileutil` passes completely
+> (previously 2 failures), including the new
+> `TestLockFileTwiceInOneProcess`. Linux, macOS, Windows and the BSDs are
+> not affected (`//go:build solaris`).
+
+### Draft 2: client/pkg/fileutil: fail preallocation early when the disk is full
+
+> On systems without `fallocate`, `Preallocate(f, size, true)` extends the
+> file with `ftruncate`. That allocates no blocks: on ZFS and most other
+> file systems the result is a sparse file, so a WAL segment is
+> "preallocated" on a full disk and the error appears only on a later
+> write. `TestCreateFailFromNoSpaceLeft` and
+> `TestFilePipelineFailPreallocate` in `server/storage/wal` fail on illumos
+> for this reason.
+>
+> This change compares the requested growth with the space available to
+> unprivileged users (`statvfs` on illumos/Solaris and NetBSD, `statfs` on
+> FreeBSD and OpenBSD) and returns an error wrapping `ENOSPC` before
+> extending the file, as `fallocate` does on Linux. Where the free space is
+> unknown, behaviour is unchanged. The new
+> `TestPreallocateExtendNoSpace` checks the error and that the file was
+> not extended.
+>
+> Tested on OmniOS r151060 (`server/storage/wal` 82/82, previously 2
+> failures), FreeBSD 15.0, OpenBSD 8.0 and NetBSD 10.1.

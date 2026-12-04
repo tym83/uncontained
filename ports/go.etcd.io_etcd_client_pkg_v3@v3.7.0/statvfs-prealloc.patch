@@ -1,0 +1,261 @@
+diff --git b/fileutil/freespace_freebsd.go b/fileutil/freespace_freebsd.go
+new file mode 100644
+index 0000000..42be5ee
+--- /dev/null
++++ b/fileutil/freespace_freebsd.go
+@@ -0,0 +1,21 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build freebsd
++
++package fileutil
++
++import "golang.org/x/sys/unix"
++
++func statfsAvail(st *unix.Statfs_t) (int64, uint64) { return st.Bavail, st.Bsize }
+diff --git b/fileutil/freespace_openbsd.go b/fileutil/freespace_openbsd.go
+new file mode 100644
+index 0000000..ff65910
+--- /dev/null
++++ b/fileutil/freespace_openbsd.go
+@@ -0,0 +1,21 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build openbsd
++
++package fileutil
++
++import "golang.org/x/sys/unix"
++
++func statfsAvail(st *unix.Statfs_t) (int64, uint64) { return st.F_bavail, uint64(st.F_bsize) }
+diff --git b/fileutil/freespace_other.go b/fileutil/freespace_other.go
+new file mode 100644
+index 0000000..cfd8eed
+--- /dev/null
++++ b/fileutil/freespace_other.go
+@@ -0,0 +1,22 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build !linux && !darwin && !solaris && !netbsd && !freebsd && !openbsd
++
++package fileutil
++
++import "os"
++
++// freeBytes is not known on this system.
++func freeBytes(*os.File) (uint64, bool, error) { return 0, false, nil }
+diff --git b/fileutil/freespace_statfs.go b/fileutil/freespace_statfs.go
+new file mode 100644
+index 0000000..639572a
+--- /dev/null
++++ b/fileutil/freespace_statfs.go
+@@ -0,0 +1,37 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build freebsd || openbsd
++
++package fileutil
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++// freeBytes returns the space available to unprivileged users on the file
++// system of f.
++func freeBytes(f *os.File) (uint64, bool, error) {
++	var st unix.Statfs_t
++	if err := unix.Fstatfs(int(f.Fd()), &st); err != nil {
++		return 0, false, err
++	}
++	avail, bsize := statfsAvail(&st)
++	if avail < 0 {
++		return 0, true, nil
++	}
++	return uint64(avail) * bsize, true, nil
++}
+diff --git b/fileutil/freespace_statvfs.go b/fileutil/freespace_statvfs.go
+new file mode 100644
+index 0000000..d9932c4
+--- /dev/null
++++ b/fileutil/freespace_statvfs.go
+@@ -0,0 +1,33 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build solaris || netbsd
++
++package fileutil
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++// freeBytes returns the space available to unprivileged users on the file
++// system of f.
++func freeBytes(f *os.File) (uint64, bool, error) {
++	var st unix.Statvfs_t
++	if err := unix.Fstatvfs(int(f.Fd()), &st); err != nil {
++		return 0, false, err
++	}
++	return st.Bavail * st.Frsize, true, nil
++}
+diff --git b/fileutil/preallocate_nospace_test.go b/fileutil/preallocate_nospace_test.go
+new file mode 100644
+index 0000000..48b4c7e
+--- /dev/null
++++ b/fileutil/preallocate_nospace_test.go
+@@ -0,0 +1,45 @@
++// Copyright 2026 The etcd Authors
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//     http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build solaris || netbsd || freebsd || openbsd
++
++package fileutil
++
++import (
++	"errors"
++	"math"
++	"os"
++	"path/filepath"
++	"syscall"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++)
++
++// TestPreallocateExtendNoSpace checks that extending a file beyond the free
++// space fails early with ENOSPC instead of creating a sparse file.
++func TestPreallocateExtendNoSpace(t *testing.T) {
++	f, err := os.Create(filepath.Join(t.TempDir(), "prealloc"))
++	require.NoError(t, err)
++	defer f.Close()
++
++	err = Preallocate(f, math.MaxInt64/2, true)
++	require.Truef(t, errors.Is(err, syscall.ENOSPC), "got %v, want ENOSPC", err)
++
++	fi, err := f.Stat()
++	require.NoError(t, err)
++	require.Zero(t, fi.Size())
++
++	require.NoError(t, Preallocate(f, 1<<20, true))
++}
+diff --git a/fileutil/preallocate_unsupported.go b/fileutil/preallocate_unsupported.go
+index 8c359af..1cf1ced 100644
+--- a/fileutil/preallocate_unsupported.go
++++ b/fileutil/preallocate_unsupported.go
+@@ -16,10 +16,40 @@
+ 
+ package fileutil
+ 
+-import "os"
++import (
++	"fmt"
++	"os"
++	"syscall"
++)
+ 
++// preallocExtend extends the file with ftruncate, which allocates no
++// blocks: on most file systems the file becomes sparse and a full disk only
++// shows on write. Where the free space is known, a request larger than it
++// fails here with ENOSPC, as fallocate would.
+ func preallocExtend(f *os.File, sizeInBytes int64) error {
++	if err := checkFreeSpace(f, sizeInBytes); err != nil {
++		return err
++	}
+ 	return preallocExtendTrunc(f, sizeInBytes)
+ }
+ 
++func checkFreeSpace(f *os.File, sizeInBytes int64) error {
++	fi, err := f.Stat()
++	if err != nil {
++		return err
++	}
++	need := sizeInBytes - fi.Size()
++	if need <= 0 {
++		return nil
++	}
++	free, ok, err := freeBytes(f)
++	if err != nil || !ok {
++		return nil // unknown: leave it to the writes
++	}
++	if uint64(need) > free {
++		return fmt.Errorf("preallocate %d bytes with %d free: %w", need, free, syscall.ENOSPC)
++	}
++	return nil
++}
++
+ func preallocFixed(f *os.File, sizeInBytes int64) error { return nil }
