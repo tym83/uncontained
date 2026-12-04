@@ -163,14 +163,27 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	}
 	cleanup := func() {}
 	var cmd *exec.Cmd
-	if iso == "process" {
+	var zp *zoneProc
+	switch iso {
+	case "process":
 		bin, args := inRootfs(rootfs, argv[0]), argv[1:]
 		if imageOS() == "linux" {
 			bin, args = viaLoader(rootfs, bin, args)
 		}
 		cmd = exec.Command(bin, args...)
 		cmd.Dir = inRootfs(rootfs, wd)
-	} else {
+	case "zone":
+		// The Pod's zone; the entrypoint runs there through zlogin.
+		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv, Env: env}
+		if zp, err = enterZone(cmd, rootfs, volume, wd, s.run.UID, spec); err != nil {
+			if runRoot != "" {
+				_ = os.RemoveAll(runRoot)
+			}
+			return nil, err
+		}
+		cleanup = zp.cleanup
+		fmt.Fprintf(s.out, "zone %s, address %s\n", zp.zone, zp.ip)
+	default:
 		// exec.Cmd with a path inside the new root: the kernel resolves
 		// it after the chroot.
 		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv}
@@ -185,7 +198,9 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		unmount := cleanup
 		cleanup = func() { unmount(); _ = os.RemoveAll(runRoot) }
 	}
-	cmd.Env = env
+	if cmd.Env == nil {
+		cmd.Env = env
+	}
 	cmd.Stdout, cmd.Stderr = s.out, s.out
 	if cmd.SysProcAttr == nil {
 		setProcAttr(cmd)
@@ -194,7 +209,11 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		cleanup()
 		return nil, err
 	}
-	return &imageProcess{execProcess: &execProcess{cmd: cmd}, volume: volume, cleanup: cleanup}, nil
+	p := &imageProcess{execProcess: &execProcess{cmd: cmd}, volume: volume, cleanup: cleanup}
+	if zp != nil {
+		p.stop, p.sandbox, p.podIP = zp.stop, zp.zone, zp.ip
+	}
+	return p, nil
 }
 
 // imageArgv is the command line of an image's process: the entrypoint
@@ -315,7 +334,21 @@ type imageProcess struct {
 	volume  string
 	cleanup func()
 	done    sync.Once
+	// stop ends the process inside its isolation where signalling the
+	// started command does not reach it (zlogin).
+	stop           func()
+	sandbox, podIP string
 }
+
+func (p *imageProcess) Stop() {
+	if p.stop != nil {
+		p.stop()
+	}
+	p.execProcess.Stop()
+}
+
+// Sandbox names the isolated instance and its own address, if any.
+func (p *imageProcess) Sandbox() (string, string) { return p.sandbox, p.podIP }
 
 func (p *imageProcess) Wait() (int, error) {
 	code, err := p.execProcess.Wait()

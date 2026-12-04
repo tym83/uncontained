@@ -148,7 +148,7 @@ func (s *supervisor) run_(parent context.Context) {
 			proc.Stop()
 		}
 		s.setPhase(api.PhaseRunning)
-		s.claim(ctx, proc.PID(), restarts)
+		s.claim(ctx, proc, restarts)
 		code, waitErr := s.watch(ctx, proc)
 
 		s.mu.Lock()
@@ -225,7 +225,12 @@ func machineReady(m api.Machine) bool {
 	return false
 }
 
-func (s *supervisor) claim(ctx context.Context, pid int, restarts int32) {
+func (s *supervisor) claim(ctx context.Context, proc process, restarts int32) {
+	pid := proc.PID()
+	var sandbox, podIP string
+	if sb, ok := proc.(interface{ Sandbox() (string, string) }); ok {
+		sandbox, podIP = sb.Sandbox()
+	}
 	err := s.update(ctx, func(r *api.Run) bool {
 		if r.Spec.MachineName != s.a.o.Name {
 			return false
@@ -245,6 +250,7 @@ func (s *supervisor) claim(ctx context.Context, pid int, restarts int32) {
 		st.Machine = s.a.o.Name
 		st.OS = s.a.info.OS
 		st.PID = pid
+		st.Sandbox, st.PodIP = sandbox, podIP
 		st.ExitCode = nil
 		st.StartedAt = now()
 		st.FinishedAt = ""

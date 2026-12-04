@@ -84,8 +84,12 @@ type MachineStatus struct {
 	Capabilities []string `json:"capabilities,omitempty"`
 	// Addresses are the machine's own unicast IP addresses, IPv4 first,
 	// loopback and link-local ones left out.
-	Addresses     []string `json:"addresses,omitempty"`
-	LastHeartbeat string   `json:"lastHeartbeat,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
+	// PodCIDR is the subnet the machine gives instances that have their
+	// own network stack (illumos zones with exclusive IP); the node
+	// provider picks a Pod's address from it.
+	PodCIDR       string `json:"podCIDR,omitempty"`
+	LastHeartbeat string `json:"lastHeartbeat,omitempty"`
 	// RTTMilliseconds is the round trip of the last heartbeat to the API.
 	RTTMilliseconds int64       `json:"rttMilliseconds,omitempty"`
 	Conditions      []Condition `json:"conditions,omitempty"`
@@ -265,6 +269,22 @@ type RunSpec struct {
 	// filesystem before it starts: the volumes of a Pod (configMap,
 	// secret, downwardAPI, projected; emptyDir as a directory).
 	Files []File `json:"files,omitempty"`
+	// Sandbox groups the Runs that share one isolated instance (the
+	// containers of a Pod share a zone); empty means a sandbox of its own.
+	Sandbox string `json:"sandbox,omitempty"`
+	// PodIP is the address of the sandbox where the isolation gives it its
+	// own network stack, from the machine's podCIDR.
+	PodIP string `json:"podIP,omitempty"`
+	// Limits caps the sandbox (a zone's capped-cpu and capped-memory).
+	Limits *Limits `json:"limits,omitempty"`
+}
+
+// Limits are the resource caps of a sandbox.
+type Limits struct {
+	// MilliCPU is the CPU cap in thousandths of a CPU; 0 is no cap.
+	MilliCPU int64 `json:"milliCPU,omitempty"`
+	// Memory is the memory cap in bytes; 0 is no cap.
+	Memory int64 `json:"memory,omitempty"`
 }
 
 // File is a file or directory placed into an image's filesystem.
@@ -291,16 +311,21 @@ const (
 )
 
 type RunStatus struct {
-	Phase      string      `json:"phase,omitempty"`
-	Machine    string      `json:"machine,omitempty"`
-	OS         string      `json:"os,omitempty"`
-	PID        int         `json:"pid,omitempty"`
-	ExitCode   *int        `json:"exitCode,omitempty"`
-	StartedAt  string      `json:"startedAt,omitempty"`
-	FinishedAt string      `json:"finishedAt,omitempty"`
-	Restarts   int32       `json:"restarts,omitempty"`
-	Message    string      `json:"message,omitempty"`
-	Output     []string    `json:"output,omitempty"`
+	Phase      string   `json:"phase,omitempty"`
+	Machine    string   `json:"machine,omitempty"`
+	OS         string   `json:"os,omitempty"`
+	PID        int      `json:"pid,omitempty"`
+	ExitCode   *int     `json:"exitCode,omitempty"`
+	StartedAt  string   `json:"startedAt,omitempty"`
+	FinishedAt string   `json:"finishedAt,omitempty"`
+	Restarts   int32    `json:"restarts,omitempty"`
+	Message    string   `json:"message,omitempty"`
+	Output     []string `json:"output,omitempty"`
+	// PodIP is the address the instance got where it has its own network
+	// stack (a zone), empty where it shares the machine's.
+	PodIP string `json:"podIP,omitempty"`
+	// Sandbox names the isolated instance on the machine (a zone).
+	Sandbox    string      `json:"sandbox,omitempty"`
 	Checkpoint *Checkpoint `json:"checkpoint,omitempty"`
 	// History lists the machines the Run has been on, oldest first.
 	History []Placement `json:"history,omitempty"`

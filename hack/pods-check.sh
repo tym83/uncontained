@@ -18,7 +18,12 @@
 #   vol-sec   Secrets should be consumable from pods in volume
 #   vol-dw    Downward API volume should provide podname and labels
 #   delete    Pods should be submitted and removed
+#   limits    a Pod with CPU and memory limits runs (on illumos the zone's
+#             capped-cpu and capped-memory)
+#   iso       the isolation the agent reports (UNC_ISOLATION), for the
+#             systems listed in ISO, e.g. ISO="illumos=zone freebsd=jail"
 set -uo pipefail
+ISO=${ISO:-}
 NS=${NS:-pods-check}
 OSES=${OSES:-linux freebsd illumos}
 HELLO=${HELLO:-ghcr.io/tym83/unc-hello:sha-5505615}
@@ -29,7 +34,9 @@ kubectl create ns $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create configmap chk --from-literal=color=amber --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n $NS create secret generic chk --from-literal=word=parsley --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
-pod() { # name os restartPolicy args-json [extra spec yaml]
+pod() { # name os restartPolicy args-json [resources]
+  local res='{}'
+  [ -n "${5:-}" ] && res=$5
   cat <<EOF | kubectl -n $NS apply -f - >/dev/null
 apiVersion: v1
 kind: Pod
@@ -41,6 +48,7 @@ spec:
   - name: c
     image: $HELLO
     args: $4
+    resources: $res
     env:
     - {name: CHECK_COLOR, valueFrom: {configMapKeyRef: {name: chk, key: color}}}
     - {name: CHECK_WORD, valueFrom: {secretKeyRef: {name: chk, key: word}}}
@@ -77,6 +85,7 @@ for os in $OSES; do
   pod fail-$os $os Never '["-cat", "/no/such/file"]'
   pod env-$os $os Never '["-env", "CHECK_"]'
   pod vol-$os $os Never '["-cat", "/etc/cfg/color", "/etc/sec/word", "/etc/podinfo/name", "/etc/podinfo/labels"]'
+  pod lim-$os $os Never '["-env", "UNC_ISOLATION"]' '{limits: {cpu: 500m, memory: 512Mi}}'
 done
 for os in $OSES; do
   phase run-$os Succeeded; ok=$?
@@ -100,12 +109,19 @@ for os in $OSES; do
   grep -qx /etc/cfg/color=amber <<<"$v"; mark $os vol-cm $?
   grep -qx /etc/sec/word=parsley <<<"$v"; mark $os vol-sec $?
   grep -qx /etc/podinfo/name=vol-$os <<<"$v" && grep -q "os=\"$os\"" <<<"$v"; mark $os vol-dw $?
+  phase lim-$os Succeeded; mark $os limits $?
+  want=$(tr ' ' '\n' <<<"$ISO" | sed -n "s/^$os=//p")
+  if [ -n "$want" ]; then
+    got=$(logs lim-$os | sed -n 's/^UNC_ISOLATION=//p')
+    [ "$got" = "$want" ]; mark $os iso $? "$got"
+  fi
   kubectl -n $NS delete pod run-$os --wait=true --timeout=60s >/dev/null 2>&1 &&
     ! kubectl -n $NS get pod run-$os >/dev/null 2>&1; mark $os delete $?
 done
 
 echo
-checks="run fail logs env-cm env-sec env-dw expand vol-cm vol-sec vol-dw delete"
+checks="run fail logs env-cm env-sec env-dw expand vol-cm vol-sec vol-dw delete limits"
+[ -n "$ISO" ] && checks="$checks iso"
 printf '| OS |'; for c in $checks; do printf ' %s |' $c; done; echo
 printf '|---|'; for c in $checks; do printf '%s' '---|'; done; echo
 for os in $OSES; do

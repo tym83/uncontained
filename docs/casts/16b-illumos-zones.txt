@@ -1,0 +1,75 @@
+# The illumos node runs Pods in zones and hands out addresses from its pod CIDR
+$ kubectl get nodes -L kubernetes.io/os,uncontained.dev/isolation
+NAME                       STATUS   ROLES    AGE   VERSION           OS        ISOLATION
+vm-instance-unc-mod-z-cp   Ready    <none>   27m   v1.37.3           linux     
+z-omnios                   Ready    <none>   26m   uncontained/dev   illumos   zone
+$ kubectl get machine z-omnios -o jsonpath='{.status.capabilities} {.status.podCIDR}{"\n"}'
+["container:illumos/amd64;isolation=zone","wasm","exec"] 10.250.0.0/24
+# Two replicas on illumos with limits, one Pod on Linux
+$ grep -A3 'containers:' /tmp/16b.yaml; kubectl apply -f /tmp/16b.yaml
+      containers:
+      - name: hello
+        image: ghcr.io/tym83/unc-hello:sha-e8ca2b5
+        resources: {limits: {cpu: 500m, memory: 256Mi}}
+deployment.apps/hello-illumos created
+$ kubectl run hello-linux -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"linux"}}}'
+pod/hello-linux created
+$ time kubectl wait pod -l app=hello --for=condition=Ready --timeout=300s >/dev/null; kubectl get pods -o wide | cut -c1-110
+
+real	0m26.302s
+user	0m0.077s
+sys	0m0.047s
+NAME                            READY   STATUS    RESTARTS   AGE   IP            NODE                       NO
+hello-illumos-d886588c6-ch2zc   1/1     Running   0          34s   10.250.0.2    z-omnios                   <n
+hello-illumos-d886588c6-mnnvs   1/1     Running   0          33s   10.250.0.3    z-omnios                   <n
+hello-linux                     1/1     Running   0          30s   10.120.0.14   vm-instance-unc-mod-z-cp   <n
+# On the machine: one zone per Pod, cloned from the template, with the Pod's caps
+$ omnios zoneadm list -cv
+  ID NAME             STATUS     PATH                           BRAND    IP    
+   0 global           running    /                              ipkg     shared
+  33 unc-a6c7ec2d72a6 running    /zones/unc-a6c7ec2d72a6        sparse   excl  
+  34 unc-a1e933adc6ad running    /zones/unc-a1e933adc6ad        sparse   excl  
+   - unc-template     installed  /zones/unc-template            sparse   excl  
+$ omnios sudo zonecfg -z unc-a6c7ec2d72a6 info net; omnios sudo zonecfg -z unc-a6c7ec2d72a6 info capped-cpu; omnios sudo zonecfg -z unc-a6c7ec2d72a6 info capped-memory
+net:
+	address not specified
+	allowed-address: 10.250.0.2/24
+	defrouter: 10.250.0.1
+	global-nic not specified
+	mac-addr not specified
+	physical: uncva6c7ec2d72a6x0
+	vlan-id not specified
+capped-cpu:
+	[ncpus: 0.50]
+capped-memory:
+	[physical: 256M]
+	[swap: 256M]
+$ omnios sudo prctl -n zone.cpu-cap -i zone unc-a6c7ec2d72a6 | tail -2
+        privileged         50       -   deny                                 -
+        system          4.29G     inf   deny                                 -
+# Both replicas listen on :8080 on one machine: each zone has its own network stack
+$ omnios sudo zlogin unc-a6c7ec2d72a6 ps -eo pid,args | grep -E 'PID|hello'; omnios sudo zlogin unc-a6c7ec2d72a6 netstat -an -f inet | grep 8080
+  PID COMMAND
+ 4580 /unc-hello
+      *.8080               *.*                 0      0 128000      0 LISTEN
+# A Service over the Linux Pod and the two zones
+$ kubectl expose pod hello-linux --name hello --selector app=hello --port 80 --target-port 8080
+service/hello exposed
+$ sleep 4; kubectl get endpointslices -l kubernetes.io/service-name=hello -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]} {.nodeName}{"\n"}{end}'
+10.250.0.2 z-omnios
+10.250.0.3 z-omnios
+10.120.0.14 vm-instance-unc-mod-z-cp
+$ for i in $(seq 1 30); do curl -s -m 3 $(kubectl get svc hello -o jsonpath={.spec.clusterIP}); done | sort | uniq -c
+     10 unc-hello e8ca2b5: illumos/amd64 on hello-illumos-d886588c6-ch2zc machine=z-omnios isolation=zone
+     13 unc-hello e8ca2b5: illumos/amd64 on hello-illumos-d886588c6-mnnvs machine=z-omnios isolation=zone
+      7 unc-hello e8ca2b5: linux/amd64 on hello-linux
+# Deleting the Pods removes their zones
+$ kubectl delete svc hello; kubectl delete deploy hello-illumos; kubectl delete pod hello-linux; sleep 12
+service "hello" deleted from default namespace
+deployment.apps "hello-illumos" deleted from default namespace
+pod "hello-linux" deleted from default namespace
+$ omnios zoneadm list -cv
+  ID NAME             STATUS     PATH                           BRAND    IP    
+   0 global           running    /                              ipkg     shared
+   - unc-template     installed  /zones/unc-template            sparse   excl  
+

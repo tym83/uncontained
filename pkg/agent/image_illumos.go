@@ -9,17 +9,19 @@ import (
 	"syscall"
 )
 
-// As root on illumos the image driver runs a variant chrooted into the
-// unpacked image, with /dev and /devices loopback-mounted (the names in
-// /dev are links into /devices), the host's /lib and /usr/lib read-only
-// when the image has none, and the host's resolver files. A zone
-// would isolate more, but installing one takes minutes and a package
-// repository; chroot keeps a Pod's start in seconds.
+// As root on illumos the image driver runs a variant in a non-global
+// zone (zone_illumos.go) where zones are available, otherwise chrooted
+// into the unpacked image, with /dev and /devices loopback-mounted (the
+// names in /dev are links into /devices), the host's /lib and /usr/lib
+// read-only when the image has none, and the host's resolver files.
 func isolation() string {
-	if os.Geteuid() == 0 {
-		return "chroot"
+	switch {
+	case os.Geteuid() != 0:
+		return "process"
+	case zonesOK():
+		return "zone"
 	}
-	return "process"
+	return "chroot"
 }
 
 func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {

@@ -20,13 +20,15 @@ import (
 // runSpec turns a container of a Pod into the spec of a Run on machine m:
 // the image and its platform, command and args with $(VAR) references
 // expanded, the resolved environment and the Pod's volumes as files.
-func (p *Provider) runSpec(ctx context.Context, pod *corev1.Pod, c *corev1.Container, m *api.Machine) (api.RunSpec, error) {
-	// The downward API sees the Pod as it will be: on its node, with the
-	// machine's address.
+func (p *Provider) runSpec(ctx context.Context, pod *corev1.Pod, c *corev1.Container, m *api.Machine, ip string) (api.RunSpec, error) {
+	// The downward API sees the Pod as it will be: on its node, with its
+	// address (the machine's, or its own from the machine's pod CIDR).
 	view := pod.DeepCopy()
-	if ip := PodIP(m); ip != "" {
+	if ip != "" {
 		view.Status.PodIP, view.Status.PodIPs = ip, []corev1.PodIP{{IP: ip}}
-		view.Status.HostIP, view.Status.HostIPs = ip, []corev1.HostIP{{IP: ip}}
+	}
+	if h := PodIP(m); h != "" {
+		view.Status.HostIP, view.Status.HostIPs = h, []corev1.HostIP{{IP: h}}
 	}
 	env, err := p.resolveEnv(ctx, view, c)
 	if err != nil {
@@ -58,7 +60,7 @@ func (p *Provider) runSpec(ctx context.Context, pod *corev1.Pod, c *corev1.Conta
 	if len(host) > 63 {
 		host = host[:63]
 	}
-	return api.RunSpec{
+	spec := api.RunSpec{
 		MachineName:   m.Name,
 		OS:            m.Status.OS,
 		Image:         c.Image,
@@ -70,7 +72,13 @@ func (p *Provider) runSpec(ctx context.Context, pod *corev1.Pod, c *corev1.Conta
 		RestartPolicy: policy,
 		Hostname:      host,
 		Files:         files,
-	}, nil
+		Sandbox:       string(pod.UID),
+		Limits:        podLimits(pod),
+	}
+	if m.Status.PodCIDR != "" {
+		spec.PodIP = ip
+	}
+	return spec, nil
 }
 
 // Expand replaces $(VAR) with the value of VAR when it is defined and $$
