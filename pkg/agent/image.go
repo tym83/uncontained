@@ -152,7 +152,11 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	cleanup := func() {}
 	var cmd *exec.Cmd
 	if iso == "process" {
-		cmd = exec.Command(inRootfs(rootfs, argv[0]), argv[1:]...)
+		bin, args := inRootfs(rootfs, argv[0]), argv[1:]
+		if imageOS() == "linux" {
+			bin, args = viaLoader(rootfs, bin, args)
+		}
+		cmd = exec.Command(bin, args...)
 		cmd.Dir = inRootfs(rootfs, wd)
 	} else {
 		// exec.Cmd with a path inside the new root: the kernel resolves

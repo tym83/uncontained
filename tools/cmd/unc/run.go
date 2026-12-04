@@ -165,7 +165,11 @@ func runNative(ctx context.Context, cf *v1.ConfigFile, rootfs string, argv, env 
 			bin = lp
 		}
 	}
-	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	args := argv[1:]
+	if cf.OS == "linux" && (runtime.GOOS == "linux" || runtime.GOOS == "android") {
+		bin, args = ocirun.ViaLoader(rootfs, bin, args)
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Env = full
 	cmd.Dir = rootfs
 	if wd := cf.Config.WorkingDir; wd != "" {
@@ -173,7 +177,7 @@ func runNative(ctx context.Context, cf *v1.ConfigFile, rootfs string, argv, env 
 		os.MkdirAll(cmd.Dir, 0o755)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	fmt.Fprintf(os.Stderr, "unc: exec %s %s\n", bin, strings.Join(argv[1:], " "))
+	fmt.Fprintf(os.Stderr, "unc: exec %s %s\n", bin, strings.Join(args, " "))
 	err := cmd.Run()
 	return cmd.ProcessState, err
 }

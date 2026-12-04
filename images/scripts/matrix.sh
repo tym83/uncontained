@@ -10,6 +10,9 @@ set -u
 unc=$1 tag=$2 host=$3
 results=${RESULTS:-matrix.jsonl}
 G=ghcr.io/tym83
+# each image is unpacked here and removed after its check, so that small
+# VM disks do not fill up
+work=$(mktemp -d)
 row() { # image ok variant detail
 	d=$(printf '%s' "$4" | tr '\n\r"' '  '"'"'' | cut -c1-300)
 	echo "{\"image\":\"$1\",\"host\":\"$host\",\"ok\":$2,\"variant\":\"$3\",\"detail\":\"$d\"}" >>"$results"
@@ -22,7 +25,7 @@ server() { # image ref port probe-kind probe-target expect [args...]
 	name=$1 ref=$2 port=$3 kind=$4 target=$5 expect=$6
 	shift 6
 	log=$(mktemp)
-	PORT=$port "$unc" image run --timeout 120s "$ref" -- "$@" >"$log" 2>&1 &
+	PORT=$port "$unc" image run --timeout 120s --rootfs "$work/$name" "$ref" -- "$@" >"$log" 2>&1 &
 	pid=$!
 	if [ "$kind" = http ]; then
 		out=$("$unc" probe http "$target" --expect "$expect" --timeout 90s 2>&1) && ok=true || ok=false
@@ -33,22 +36,22 @@ server() { # image ref port probe-kind probe-target expect [args...]
 	wait $pid 2>/dev/null
 	[ $ok = true ] || out="$out | $(grep -v '^unc: exec' "$log" | tail -3)"
 	row "$name" $ok "$(variant "$log")" "$out"
-	rm -f "$log"
+	rm -rf "$log" "$work/$name"
 }
 script() { # image ref expect [args...]
 	name=$1 ref=$2 expect=$3
 	shift 3
 	log=$(mktemp)
-	out=$("$unc" image run --timeout 120s "$ref" -- "$@" 2>"$log") && ok=true || ok=false
+	out=$("$unc" image run --timeout 120s --rootfs "$work/$name" "$ref" -- "$@" 2>"$log") && ok=true || ok=false
 	echo "$out" | grep -q "$expect" || ok=false
 	[ $ok = true ] || out="$out | $(grep -v '^unc: exec' "$log" | tail -3)"
 	row "$name" $ok "$(variant "$log")" "$(echo "$out" | head -3)"
-	rm -f "$log"
+	rm -rf "$log" "$work/$name"
 }
 # the network of a fresh emulator or VM may need a moment: wait until the
 # registry resolves and answers
 for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-	"$unc" image run --timeout 20s $G/unc-hello:$tag -- -once >/dev/null 2>&1 && break
+	"$unc" image run --timeout 20s --rootfs "$work/warm" $G/unc-hello:$tag -- -once >/dev/null 2>&1 && break
 	sleep 5
 done
 server unc-hello $G/unc-hello:$tag 18080 http http://127.0.0.1:18080/ unc-hello
