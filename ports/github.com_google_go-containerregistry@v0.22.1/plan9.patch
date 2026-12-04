@@ -54,10 +54,10 @@ index 0000000..8d3d7d2
 +}
 diff --git b/pkg/v1/remote/options_plan9.go b/pkg/v1/remote/options_plan9.go
 new file mode 100644
-index 0000000..f815f05
+index 0000000..8fc16fa
 --- /dev/null
 +++ b/pkg/v1/remote/options_plan9.go
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,27 @@
 +// Copyright 2026 Google LLC All Rights Reserved.
 +//
 +// Licensed under the Apache License, Version 2.0 (the "License");
@@ -79,6 +79,9 @@ index 0000000..f815f05
 +// isConnectionReset reports a broken or reset connection. Plan 9 has no
 +// errno values; its network errors are strings.
 +func isConnectionReset(err error) bool {
++	if err == nil {
++		return false
++	}
 +	s := err.Error()
 +	return strings.Contains(s, "hungup") || strings.Contains(s, "connection reset") || strings.Contains(s, "write to hungup channel")
 +}

@@ -39,7 +39,7 @@ Changed lines are added plus removed lines, without context.
 | `k8s.io/apiserver` v0.37.3 | `illumos.patch` | illumos | 37 | `pkg/server/options`: illumos has no `SO_REUSEPORT`; `serving_illumos.go` sets `SO_REUSEADDR` and answers `--permit-port-sharing` with an error. | yes |
 | `k8s.io/mount-utils` v0.37.3 | `illumos.patch` | illumos | 5 | `syscall.F_OK` does not exist on illumos; the constant 0 it stands for is named locally. | yes |
 | `go.etcd.io/bbolt` v1.5.0 | `bsd-illumos.patch` | FreeBSD, illumos | 4 | Tests only: `Rlimit.Cur` is `int64` on FreeBSD, and illumos has no `RLIMIT_MEMLOCK`. | yes |
-| `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 47 | `pkg/v1/remote`: the retry predicate compares errors with `syscall.EPIPE` and `ECONNRESET`, which Plan 9 does not have; there it looks at the error strings. | yes |
+| `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 50 | `pkg/v1/remote`: the retry predicate compares errors with `syscall.EPIPE` and `ECONNRESET`, which Plan 9 does not have; there it looks at the error strings. | yes |
 | `github.com/docker/cli` v29.7.2 | `plan9.patch` | Plan 9 | 14 | `cli/config/configfile`: copying file ownership uses `syscall.Stat_t`; on Plan 9 only the mode is copied. go-containerregistry's `authn` package imports the Docker CLI configuration, so it is linked even though the agent does not use it. | yes |
 
 The control plane on Plan 9 needs considerably more: bbolt without mmap and

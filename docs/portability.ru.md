@@ -43,7 +43,7 @@ GOWORK=$PWD/.ports/go.work CGO_ENABLED=0 GOOS=netbsd GOARCH=amd64 go build ./cmd
 | `k8s.io/apiserver` v0.37.3 | `illumos.patch` | illumos | 37 | В `pkg/server/options`: в illumos нет `SO_REUSEPORT`, поэтому `serving_illumos.go` выставляет `SO_REUSEADDR`, а на `--permit-port-sharing` отвечает ошибкой. | да |
 | `k8s.io/mount-utils` v0.37.3 | `illumos.patch` | illumos | 5 | В illumos нет `syscall.F_OK`, и обозначаемый ею ноль объявлен в самом пакете. | да |
 | `go.etcd.io/bbolt` v1.5.0 | `bsd-illumos.patch` | FreeBSD, illumos | 4 | Затрагивает только тесты: во FreeBSD поле `Rlimit.Cur` имеет тип `int64`, а в illumos нет `RLIMIT_MEMLOCK`. | да |
-| `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 47 | В `pkg/v1/remote` условие повтора запроса сравнивает ошибку с `syscall.EPIPE` и `ECONNRESET`, которых в Plan 9 нет; там оно смотрит на текст ошибки. | да |
+| `github.com/google/go-containerregistry` v0.22.1 | `plan9.patch` | Plan 9 | 50 | В `pkg/v1/remote` условие повтора запроса сравнивает ошибку с `syscall.EPIPE` и `ECONNRESET`, которых в Plan 9 нет; там оно смотрит на текст ошибки. | да |
 | `github.com/docker/cli` v29.7.2 | `plan9.patch` | Plan 9 | 14 | В `cli/config/configfile` копирование владельца файла опирается на `syscall.Stat_t`; в Plan 9 копируются только права доступа. Конфигурацию Docker CLI импортирует пакет `authn` из go-containerregistry, поэтому она попадает в агент, хотя агент ею не пользуется. | да |
 
 Плоскости управления на Plan 9 нужно гораздо больше: bbolt без mmap и
