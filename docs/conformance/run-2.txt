@@ -1,0 +1,10 @@
+Ran 462 of 3206 Specs in 2854.108 seconds
+FAIL! -- 456 Passed | 6 Failed | 0 Pending | 2744 Skipped
+
+Failed:
+[FAIL] [sig-api-machinery] Aggregator [It] Should be able to support the 1.17 Sample API Server using the current Aggregator [LinuxOnly] [Conformance] [sig-api-machinery, Conformance]
+[FAIL] [sig-api-machinery] ResourceQuota [It] should verify ResourceQuota with best effort scope. [Conformance] [sig-api-machinery, Conformance]
+[FAIL] [sig-auth] Projected PodCertificate [FeatureGate:PodCertificateRequest] [FeatureGate:ClusterTrustBundle] [FeatureGate:ClusterTrustBundleProjection] MaxExpirationSeconds validations [It] should issue certificate with default life time (24h) when MaxExpirationSeconds is not set [MinimumKubeletVersion:1.37] [Conformance] [sig-auth, FeatureGate:PodCertificateRequest, FeatureGate:ClusterTrustBundle, FeatureGate:ClusterTrustBundleProjection, Conformance]
+[FAIL] [sig-auth] Projected PodCertificate [FeatureGate:PodCertificateRequest] [FeatureGate:ClusterTrustBundle] [FeatureGate:ClusterTrustBundleProjection] MaxExpirationSeconds validations [It] should issue certificate with specified duration (1h) when MaxExpirationSeconds is set [MinimumKubeletVersion:1.37] [Conformance] [sig-auth, FeatureGate:PodCertificateRequest, FeatureGate:ClusterTrustBundle, FeatureGate:ClusterTrustBundleProjection, Conformance]
+[FAIL] [sig-auth] Projected PodCertificate [FeatureGate:PodCertificateRequest] [FeatureGate:ClusterTrustBundle] [FeatureGate:ClusterTrustBundleProjection] [It] should allow server and client pods to establish an mTLS connection [MinimumKubeletVersion:1.37] [Conformance] [sig-auth, FeatureGate:PodCertificateRequest, FeatureGate:ClusterTrustBundle, FeatureGate:ClusterTrustBundleProjection, Conformance]
+[FAIL] [sig-auth] Projected PodCertificate [FeatureGate:PodCertificateRequest] [FeatureGate:ClusterTrustBundle] [FeatureGate:ClusterTrustBundleProjection] [It] should honor UserAnnotations for SPIFFE URI path [MinimumKubeletVersion:1.37] [Conformance] [sig-auth, FeatureGate:PodCertificateRequest, FeatureGate:ClusterTrustBundle, FeatureGate:ClusterTrustBundleProjection, Conformance]

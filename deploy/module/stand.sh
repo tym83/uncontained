@@ -444,6 +444,8 @@ remove() {
   # last and takes them with it.
   crictl --runtime-endpoint unix:///run/unc-containerd/containerd.sock rmp -fa >/dev/null 2>&1 || true
   systemctl stop unc-mod-containerd 2>/dev/null || true
+  # A component that exits non-zero on SIGTERM leaves a failed unit behind.
+  systemctl reset-failed 'unc-mod-*' 2>/dev/null || true
 }
 
 status() {
