@@ -7,10 +7,6 @@
 set -euo pipefail
 BIN=$1
 mkdir -p e2e; E=$(cd e2e && pwd)
-adb shell settings put global development_settings_enabled 1
-adb shell settings put global adb_wifi_enabled 1
-for i in $(seq 30); do P=$(adb shell getprop service.adb.tls.port | tr -d '\r'); [ -n "$P" ] && [ "$P" != 0 ] && break; sleep 1; done
-echo "wireless debugging port: ${P:?wireless debugging did not start}"
 dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb exec-out cat /sdcard/ui.xml; }
 tap() { # tap the centre of the first node whose text matches $1
   python3 -c '
@@ -22,6 +18,30 @@ for n in ET.fromstring(sys.stdin.read()).iter("node"):
         print((x1 + x2) // 2, (y1 + y2) // 2); break
 ' "$1" | { read -r x y || { echo "no node matching $1" >&2; return 1; }; adb shell input tap "$x" "$y"; }
 }
+adb shell svc wifi enable || true
+adb shell settings put global development_settings_enabled 1
+adb shell settings put global adb_wifi_enabled 1
+# Android asks once whether to allow wireless debugging on this network.
+P=
+for i in $(seq 40); do
+  P=$(adb shell getprop service.adb.tls.port | tr -d '\r')
+  [ -n "$P" ] && [ "$P" != 0 ] && break
+  ui=$(dump || true)
+  if grep -q 'Always allow on this network' <<<"$ui"; then
+    tap 'Always allow on this network' <<<"$ui" || true
+    sleep 1; dump | tap '^(Allow|ALLOW)$' || true
+  fi
+  sleep 2
+done
+if [ -z "$P" ] || [ "$P" = 0 ]; then
+  dump > "$E/no-wireless-debugging.xml" || true
+  adb exec-out screencap -p > "$E/no-wireless-debugging.png" || true
+  adb shell dumpsys wifi | grep -m3 -E 'mWifiInfo|Wi-Fi is' || true
+  adb shell settings get global adb_wifi_enabled
+  adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi|adb_wifi' | tail -20 || true
+  echo "wireless debugging did not start"; exit 1
+fi
+echo "wireless debugging port: $P"
 adb shell am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
 sleep 3
 dump | tap '^Wireless debugging$'

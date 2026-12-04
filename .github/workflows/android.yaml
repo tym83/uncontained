@@ -82,9 +82,11 @@ jobs:
         target: google_apis
         arch: x86_64
         disable-animations: true
+        # Both parts run even if the first fails, so that one run shows both.
         script: |
-          bash hack/android-pairing-test.sh out/adb.test
+          bash hack/android-pairing-test.sh out/adb.test || touch pairing-failed
           bash hack/android-chrome-e2e.sh uncontained-agent.apk out
+          test ! -f pairing-failed
     - name: gif
       if: always()
       run: '[ -f e2e/10b-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/10b-chrome-android.cast e2e/10b-chrome-android.gif || true'
