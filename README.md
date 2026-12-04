@@ -83,19 +83,70 @@ OpenBSD, NetBSD, OmniOS, 9front), a MacBook behind NAT and GitHub-hosted
 Windows and macOS runners; each cast has a `.cast`, a `.gif` and the plain
 text next to it in [docs/casts](docs/casts).
 
-| Cast | What it shows |
+All casts with one line each: [docs/casts](docs/casts/README.md).
+
+#### Everything at once
+
+| Cast | What it proves |
 |---|---|
-| [01-api-resources](docs/casts/01-api-resources.gif) | the generic control plane: no Pods or Nodes, three new kinds |
-| [02-machines](docs/casts/02-machines.gif) | nine machines on eight operating systems in one table |
-| [03-hello](docs/casts/03-hello.gif) | one Program, every OS answers |
-| [04-gc](docs/casts/04-gc.gif) | deleting a Program: the garbage collector removes the Runs, the agents stop the processes |
-| [05-wasm-move](docs/casts/05-wasm-move.gif) | a wasm job moves Plan 9 → Windows → macOS → illumos and keeps counting |
-| [06-reschedule](docs/casts/06-reschedule.gif) | the MacBook goes away; its Run moves to FreeBSD and resumes |
-| [07-platforms](docs/casts/07-platforms.gif) | native builds where they exist, the wasm build elsewhere |
-| [08-cross](docs/casts/08-cross.gif) | the agent builds for 12 targets; where the apiserver build stops |
-| [09-chrome](docs/casts/09-chrome.gif) | Chrome with its tabs moves from macOS to Windows |
-| [10-image](docs/casts/10-image.gif) | one OCI image, five native variants, each machine runs its own |
-| [10b-chrome-android](docs/casts/10b-chrome-android.gif) | Chrome's tabs move from Linux to Chrome on Android and back, read through Wireless debugging |
+| [00-everything](docs/casts/00-everything.gif) | one stand, one recording: the core alone, the container module and the node provider installed, machines on ten systems, one Deployment over seven of them, exec into a jail and a zone, a container and Chrome moving, the module removed while Programs keep running |
+
+#### Rung 1: a generic core
+
+| Cast | What it proves |
+|---|---|
+| [r1-01-api-resources](docs/casts/r1-01-api-resources.gif) | the generic control plane serves Machines, Programs and Runs, and no Pods, Nodes or Services |
+| [r1-02-gc](docs/casts/r1-02-gc.gif) | the stock garbage collector of the core deletes a Program's Runs, and the agents stop the processes |
+
+#### Rung 3: any OS is a machine
+
+| Cast | What it proves |
+|---|---|
+| [r3-01-machines](docs/casts/r3-01-machines.gif) | one agent joins nine machines on eight operating systems to the same control plane |
+| [r3-02-hello](docs/casts/r3-02-hello.gif) | one kubectl apply runs the same job on every operating system |
+| [r3-03-platforms](docs/casts/r3-03-platforms.gif) | each machine gets the best build it can run: native where it exists, WebAssembly elsewhere |
+| [r3-04-cross-compile](docs/casts/r3-04-cross-compile.gif) | the agent cross-compiles for twelve targets, and the log shows where the stock apiserver build stops |
+
+#### Rung 4: workloads move
+
+| Cast | What it proves |
+|---|---|
+| [r4-01-wasm-move](docs/casts/r4-01-wasm-move.gif) | a WebAssembly job moves Plan 9 -> Windows -> macOS -> illumos and keeps counting from its checkpoint |
+| [r4-02-reschedule](docs/casts/r4-02-reschedule.gif) | when a laptop goes away, the controller moves its Run to FreeBSD, which resumes from the last checkpoint |
+
+#### Rung 5: an application is the unit
+
+| Cast | What it proves |
+|---|---|
+| [r5-01-chrome](docs/casts/r5-01-chrome.gif) | Google Chrome is a Program whose state is its open tabs, and the tabs move from macOS to Windows |
+| [r5-02-chrome-android](docs/casts/r5-02-chrome-android.gif) | the tabs move from Linux to Chrome on Android and back; on the phone they are read through Wireless debugging |
+
+#### Rung 6: containers are a per-OS capability
+
+| Cast | What it proves |
+|---|---|
+| [r6-01-image](docs/casts/r6-01-image.gif) | one OCI image index with native variants: each machine pulls and runs the one for its own OS |
+| [r6-02-portability-matrix](docs/casts/r6-02-portability-matrix.gif) | the same image runs on every operating system of the stand, natively or as WebAssembly |
+| [r6-03-container-move](docs/casts/r6-03-container-move.gif) | a container keeps the data in its volume while it moves Linux -> FreeBSD -> Windows -> illumos |
+| [r6-04-pods-on-every-os](docs/casts/r6-04-pods-on-every-os.gif) | the same image runs as a Pod on seven systems: containerd on Linux, a jail on FreeBSD, processes elsewhere, behind one Service |
+| [r6-05-illumos-zones](docs/casts/r6-05-illumos-zones.gif) | Pods on illumos run in non-global zones with their own addresses and capped CPU and memory |
+
+#### Rung 7: a core and a removable module
+
+| Cast | What it proves |
+|---|---|
+| [r7-01-core-alone](docs/casts/r7-01-core-alone.gif) | the core alone: no pods, nodes or services, and few processes |
+| [r7-02-install-module](docs/casts/r7-02-install-module.gif) | one kubectl apply installs the stock container module behind the core |
+| [r7-03-workloads](docs/casts/r7-03-workloads.gif) | unmodified kubelet, scheduler, controller manager and kubectl work through the core |
+| [r7-04-remove-module](docs/casts/r7-04-remove-module.gif) | removing the module takes Pods and Services away while the core and its Programs keep running |
+| [r7-05-two-modules](docs/casts/r7-05-two-modules.gif) | two implementations of the Pod API side by side: the stock kubelet and unc-node-provider |
+
+#### Ports
+
+| Cast | What it proves |
+|---|---|
+| [p-01-apiserver-everywhere](docs/casts/p-01-apiserver-everywhere.gif) | the control plane with embedded etcd runs on FreeBSD, OpenBSD, NetBSD and illumos |
+| [p-02-plan9-control-plane](docs/casts/p-02-plan9-control-plane.gif) | the control plane runs on 9front, and agents of Linux and Plan 9 join it |
 
 More: [Android](docs/android.md), [GitHub runners without secrets](docs/github-oidc.md),
 [agent overhead](docs/overhead.md), [cross-compiling](docs/cross-compile.md),

@@ -331,12 +331,12 @@ smoke set of five tests (pods, service account tokens, Services, DNS,
 The casts in [`docs/casts/`](casts/) are recorded by the CI job; each has a
 `.cast` (asciinema), a `.gif` (agg) and a `.txt`.
 
-1. **The core alone** (`01-core-alone`): `kubectl api-resources` lists 34
+1. **The core alone** (`r7-01-core-alone`): `kubectl api-resources` lists 34
    resources; in `v1` only configmaps, events, namespaces, resourcequotas,
    secrets and serviceaccounts. `kubectl get apiservices` shows only
    `Local` group-versions. Processes: `uncontained-apiserver` and the
    uncontained agent.
-2. **Installing the module** (`02-install-module`): one `kubectl apply`
+2. **Installing the module** (`r7-02-install-module`): one `kubectl apply`
    creates the ResourceDelegation `containers` and twelve APIServices
    (`apps`, `batch`, `autoscaling` v1 and v2, `policy`,
    `networking.k8s.io`, `discovery.k8s.io`, `node.k8s.io`,
@@ -344,12 +344,12 @@ The casts in [`docs/casts/`](casts/) are recorded by the CI job; each has a
    `storagemigration.k8s.io`), all `Available` within seconds;
    `kubectl api-resources` now lists 75 resources, `v1` has pods, nodes,
    services and the rest. The module's processes appear next to the core.
-3. **Workloads** (`03-workloads`): unmodified kubectl, kubelet, scheduler and
+3. **Workloads** (`r7-03-workloads`): unmodified kubectl, kubelet, scheduler and
    controller manager against the core; a Deployment rolls out, a Service
    gets its EndpointSlice, a pod reaches it through cluster DNS, and
    `exec`, `logs` and `port-forward` go through the core to the module and
    on to the kubelet.
-4. **Removing the module** (`04-remove-module`): `stand.sh remove` deletes the
+4. **Removing the module** (`r7-04-remove-module`): `stand.sh remove` deletes the
    registration and stops the module's units. `v1` is back to the six
    resources of the core, `kubectl get pods` answers `the server doesn't
    have a resource type "pods"`, only `Local` APIServices remain, and the
@@ -744,21 +744,21 @@ shows the request from the global zone.
 
 ### Casts
 
-- **Two modules** (`15-two-modules`): the ResourceDelegation and the units,
+- **Two modules** (`r7-05-two-modules`): the ResourceDelegation and the units,
   the Machines of six systems, the Nodes of two kinds with their kubelet
   versions and runtimes, their Leases, one Deployment spread by the
   unchanged scheduler over all nodes, and the Runs owned by its Pods.
-- **Pods on every OS** (`16-pods-on-every-os`): `kubectl run` with a node
+- **Pods on every OS** (`r6-04-pods-on-every-os`): `kubectl run` with a node
   selector per OS, the Pods Ready on every system, their logs, a Service
   answered by five systems, and `kubectl exec` refused with the provider's
   501 (recorded before the tunnel).
-- **Zones on illumos** (`16b-illumos-zones`): the illumos node with
+- **Zones on illumos** (`r6-05-illumos-zones`): the illumos node with
   isolation `zone` and its pod CIDR, two replicas with limits and a Linux
   Pod Ready in 26 s, one zone per Pod cloned from the template with its
   VNIC, address and caps, both replicas listening on port 8080 of one
   machine, a Service answered by the Linux Pod and both zones, and the
   zones removed with their Pods.
-- **Exec everywhere** (`17-exec-everywhere`): the tunnel's APIService,
+- **Exec everywhere** (`r6-06-exec-everywhere`): the tunnel's APIService,
   `kubectl exec` with its exit code on all seven systems, `exec -it` on a
   pty and on a Windows pseudo console, stdin, the host's own programs next
   to a process-isolated Pod, and `port-forward` and `attach` to the macOS

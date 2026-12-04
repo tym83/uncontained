@@ -6,7 +6,7 @@
 # Chrome is reached through adbd over Wireless debugging: the app pairs with
 # a code this script reads from the screen and passes to the app, as the
 # user types it. Leaves the cast
-# 10b-chrome-android, screenshots and logs in e2e/.
+# r5-02-chrome-android, screenshots and logs in e2e/.
 #   hack/android-chrome-e2e.sh APK BIN-DIR
 set -euo pipefail
 APK=$1; BIN=$(cd "$2" && pwd)
@@ -119,8 +119,8 @@ p "kubectl get run chrome-0 -o jsonpath='{range .status.history[*]}{.since}  {.o
 DEMO
 . hack/android-ui.sh
 export -f tap 2>/dev/null || true
-asciinema rec -q --overwrite --cols 140 --rows 36 -c "bash $W/demo.sh" "$E/10b-chrome-android.cast"
-adb exec-out screencap -p > "$E/10b-chrome-android.png" || true
+asciinema rec -q --overwrite --cols 140 --rows 36 -c "bash $W/demo.sh" "$E/r5-02-chrome-android.cast"
+adb exec-out screencap -p > "$E/r5-02-chrome-android.png" || true
 sleep 3
 adb shell pkill -INT screenrecord || true; sleep 3
 adb pull /sdcard/move.mp4 "$E/android-chrome-move.mp4" || true

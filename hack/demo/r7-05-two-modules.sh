@@ -1,4 +1,4 @@
-# Cast 15: one Pod API served by the stock container module, with Nodes of
+# Cast r7-05-two-modules: one Pod API served by the stock container module, with Nodes of
 # two kinds: a stock kubelet with containerd on Linux, and uncontained
 # Machines (FreeBSD, illumos, OpenBSD, NetBSD, macOS, Windows) turned into
 # Nodes by unc-node-provider. Runs on the stand of deploy/module/stand.sh.

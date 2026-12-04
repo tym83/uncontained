@@ -1,4 +1,4 @@
-# Cast 8: cross-compiling the agent and the apiserver (run in a build pod).
+# Cast r3-04-cross-compile: cross-compiling the agent and the apiserver (run in a build pod).
 . "$(dirname "$0")/lib.sh"
 B=${BUILD:-"kubectl --context admin@workshop -n tenant-physis exec unc-build --"}
 say "the agent: standard library and wazero only"

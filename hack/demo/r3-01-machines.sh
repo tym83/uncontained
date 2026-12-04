@@ -1,4 +1,4 @@
-# Cast 2: every operating system in one table.
+# Cast r3-01-machines: every operating system in one table.
 . "$(dirname "$0")/lib.sh"
 say "Machines: VMs in the workshop cluster, a MacBook behind NAT, CI runners"
 p "kubectl get machines -o wide"

@@ -78,7 +78,7 @@ mmap, flock и числовых кодов ошибок errno, а сетевые
 Linux получает `readyz`, список ресурсов, создаёт и читает Machine и
 следит за сменой фаз Run. К плоскости управления на 9front подключились
 агенты Linux и самой 9front, и программа выполнилась на обоих (запись
-[`12-plan9-control-plane`](casts/12-plan9-control-plane.gif)). Для этого
+[`p-02-plan9-control-plane`](casts/p-02-plan9-control-plane.gif)). Для этого
 на 9front пришлось включить петлевой интерфейс
 (`ip/ipconfig -g 0.0.0.0 loopback /dev/null 127.1`), без которого etcd не
 может слушать 127.0.0.1, и положить корневые сертификаты в
@@ -134,7 +134,7 @@ Plan 9 это имя пользователя, которое назначает
 приняла агента на той же машине. Затем к плоскости управления на FreeBSD
 подключились агенты OpenBSD, NetBSD, illumos и Linux, и одна программа
 (Program) выполнилась на всех пяти системах (запись
-[`11-apiserver-everywhere`](casts/11-apiserver-everywhere.gif)).
+[`p-01-apiserver-everywhere`](casts/p-01-apiserver-everywhere.gif)).
 
 ## Тесты слоя хранения
 

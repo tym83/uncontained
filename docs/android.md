@@ -127,7 +127,7 @@ moves Chrome from headless Chrome on the Linux runner to the emulator and
 back. It checks that the runner ends with the original tabs plus one
 opened by hand on the emulator, with no duplicates, and that none of
 these tabs stay open on the emulator. The recording is
-`docs/casts/10b-chrome-android`.
+`docs/casts/r5-02-chrome-android`.
 
 ## Recording the phone
 

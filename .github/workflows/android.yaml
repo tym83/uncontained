@@ -134,7 +134,7 @@ jobs:
     - name: gif
       if: always()
       run: |
-        [ -f e2e/10b-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/10b-chrome-android.cast e2e/10b-chrome-android.gif || true
+        [ -f e2e/r5-02-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/r5-02-chrome-android.cast e2e/r5-02-chrome-android.gif || true
         # The phone's screen while the tabs arrive and leave, at double speed.
         if [ -f e2e/android-chrome-move.mp4 ]; then
           ffmpeg -loglevel error -y -i e2e/android-chrome-move.mp4 -vf "setpts=0.5*PTS,fps=8,scale=360:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" e2e/android-chrome-move.gif

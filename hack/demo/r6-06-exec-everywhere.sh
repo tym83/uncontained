@@ -1,4 +1,4 @@
-# Cast 17: kubectl exec, attach and port-forward on Pods of every OS. The
+# Cast r6-06-exec-everywhere: kubectl exec, attach and port-forward on Pods of every OS. The
 # provider's Nodes reach their machines through the reverse tunnels the
 # agents open through the core; the macOS and Windows runners are behind
 # NAT and a Cloudflare tunnel, and still answer.

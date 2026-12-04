@@ -1,4 +1,4 @@
-# Cast 16b: Pods on illumos in non-global zones. Each Pod gets a zone
+# Cast r6-05-illumos-zones: Pods on illumos in non-global zones. Each Pod gets a zone
 # cloned from a template, its own address from the machine's pod CIDR
 # (exclusive IP on an etherstub) and its limits as capped-cpu and
 # capped-memory; a Service spans a Linux Pod and two zones.

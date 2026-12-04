@@ -1,6 +1,6 @@
 # A multi-platform OCI image whose variants are native builds; each machine
 # pulls the variant for its own OS and runs it as a process. REGISTRY is a
-# registry the machines can reach (see hack/demo/10-image.sh).
+# registry the machines can reach (see hack/demo/r6-01-image.sh).
 apiVersion: uncontained.dev/v1alpha1
 kind: Program
 metadata:

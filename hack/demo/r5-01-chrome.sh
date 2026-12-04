@@ -1,4 +1,4 @@
-# Cast 9: Google Chrome as a Program. Its open tabs are the state; the Run
+# Cast r5-01-chrome: Google Chrome as a Program. Its open tabs are the state; the Run
 # moves from a MacBook to a Windows machine and a macOS machine.
 . "$(dirname "$0")/lib.sh"
 S=${MAC_AGENT_DIR:?}

@@ -1,4 +1,4 @@
-# Cast 16: the same image as a Pod on Linux (containerd), FreeBSD (jail),
+# Cast r6-04-pods-on-every-os: the same image as a Pod on Linux (containerd), FreeBSD (jail),
 # illumos (chroot), OpenBSD, NetBSD, macOS and Windows (processes), picked
 # by nodeSelector; logs through unc-node-provider; a Service whose
 # endpoints span the systems; exec is not available on uncontained Nodes.
