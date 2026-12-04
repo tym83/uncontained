@@ -51,7 +51,8 @@ adb exec-out screencap -p > "$E/app-paired.png" || true
 adb shell input keyevent KEYCODE_HOME
 
 # The runner: an agent with headless Chrome.
-"$BIN/uncontained-agent" -join "$("$BIN/kubectl-uncontained" join runner --server https://127.0.0.1:16443)" \
+(umask 077; "$BIN/kubectl-uncontained" join runner --server https://127.0.0.1:16443 > "$W/runner.join")
+"$BIN/uncontained-agent" -join-file "$W/runner.join" \
   -state-dir "$W/runner" >"$E/runner-agent.log" 2>&1 &
 kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/runner --timeout=60s
 
