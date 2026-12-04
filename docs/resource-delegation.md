@@ -395,7 +395,7 @@ images (a `container:` capability), or every Machine matching
 follows the Machine's heartbeat; capacity is fixed by flags (4 CPU, 8 GiB,
 110 pods by default, since the agents do not report it); the kubelet
 version reads `uncontained/<agent version>` and the runtime
-`uncontained://jail`, `chroot` or `process`. Every ten seconds the provider
+`uncontained://jail`, `zone`, `chroot` or `process`. Every ten seconds the provider
 updates the Node's status and its Lease in `kube-node-lease`, so the node
 lifecycle controller of the module treats it like any other node. A Node
 whose Machine disappears is deleted. No taint is set: a Deployment without
@@ -431,7 +431,7 @@ projected volumes are rendered into files at `mountPath/key` (with
 token bound to the Pod, and an emptyDir is an empty directory. The agent
 writes them into the Run's own copy of the image's filesystem (hard links
 to the shared unpacked image, so a file written for one Pod does not
-change another). In a jail or a chroot the program sees them at their
+change another). In a jail, a zone or a chroot the program sees them at their
 paths; as a plain process it sees them below `$UNC_ROOTFS`, which the
 agent sets to that copy. Other volume kinds (hostPath, persistent volumes)
 are not supported, and the files are written once at start: a changed
@@ -469,13 +469,93 @@ isolation by the system and by whether the agent runs as root:
 |---|---|---|
 | Linux | `chroot` | chroot into the unpacked image, `/dev` and `/proc` mounted (stock module Pods use containerd instead) |
 | FreeBSD | `jail` | `jail(8)`: a non-persistent jail rooted at the image, the host's network (`ip4=inherit`, `ip6=inherit`), the Pod's name as host name, a devfs under ruleset 4 |
-| illumos | `chroot` | chroot into the image with `/dev` and `/devices` over lofs; the host's `/lib` and `/usr/lib` read-only, because programs on illumos, Go ones included, link libc dynamically |
+| illumos | `zone` | a non-global zone per Pod (sparse brand, exclusive IP, the Pod's limits as caps), see below |
+| illumos without zones | `chroot` | chroot into the image with `/dev` and `/devices` over lofs; the host's `/lib` and `/usr/lib` read-only, because programs on illumos, Go ones included, link libc dynamically |
 | OpenBSD, NetBSD, macOS, Windows, and any system without root | `process` | a process group in the image's directory |
 
-Zones would isolate more on illumos, but a zone has to be installed from a
-package repository, which takes minutes per zone and more memory than the
-stand's virtual machines have; chroot starts a Pod in seconds. Resource
-caps through `prctl` or `rctladm` would be a small next step.
+### Zones on illumos
+
+When the agent runs as root in the global zone and finds `zoneadm`,
+`zonecfg`, `zlogin` and the brand, a Pod on illumos gets a non-global zone
+of its own; all containers of the Pod share it, as they would share a
+sandbox under containerd. Without root, outside the global zone or without
+the zone tools, the agent falls back to chroot (`-disable-zones` forces
+that).
+
+**Brand.** OmniOS offers `sparse`, `lipkg`, `pkgsrc`, `bhyve` and `lx`. A
+`sparse` zone shares the global zone's `/usr`, `/lib` and `/sbin`
+read-only, so it weighs a few megabytes and runs the same binaries as the
+host, which is what an illumos image variant expects (programs link the
+system's libc dynamically). `lipkg` and `pkgsrc` install a full copy of
+the system per zone, `bhyve` is a virtual machine, and `lx` runs Linux
+binaries, which the illumos variant of an image is not. The brand is the
+package `system/zones/brand/sparse`; the cloud image of OmniOS r151060
+does not have it installed, the stand installs it with `pkg install`.
+
+**Start time.** Installing a zone from the package repository took 92 s
+on the stand, and the first boot of a zone took another 63 s, most of it
+spent importing the service manifests. The agent therefore installs one
+template zone, `unc-template`, boots it once and halts it, which takes
+about two minutes once per machine. Every Pod then gets a ZFS clone of the
+template (`zoneadm clone`, 6 s), which boots to its address in about 13 s,
+since its service repository is already built. A Pod on illumos is Ready
+about 20 seconds after it is scheduled, and zones of different Pods are
+made in parallel: in the cast two replicas and a Linux Pod are Ready in
+26 s. A pool of booted spare zones would cut this further, but the address
+and the caps of a zone are fixed when it boots, so the spares would have to
+be reconfigured and rebooted anyway; the clone is the simpler choice. When
+the last container of a Pod ends, the zone is halted, uninstalled and
+deleted a few seconds later, unless a restarted container claims it first.
+
+**Filesystem and process.** The image is unpacked in the global zone as
+before. Once the zone runs, the agent mounts the image's filesystem into
+it over lofs at `/unc/<run>/root`, with the zone's own `/dev` (only the
+devices a zone may have, not the host's) and the host's `/lib` and
+`/usr/lib` read-only when the image has none. The agent binary itself is
+mounted read-only at `/unc/bin/uncontained-agent`, and the container is
+started with `zlogin <zone> /unc/bin/uncontained-agent zone-exec
+/unc/<run>.json`: inside the zone the agent reads the command, environment
+and working directory from that file (written with mode 0600 and removed
+on reading), records its pid, chroots into the image and replaces itself
+with the entrypoint. Environment values, Secrets included, therefore never
+appear in a process's arguments. zlogin passes the output and the exit
+code through; since it does not pass signals on, stopping a container
+signals the recorded pid directly.
+
+**Network.** Each zone has exclusive IP: a VNIC on the etherstub
+`uncstub0` with an address from the machine's pod CIDR (10.250.0.0/24 by
+default, `-pod-cidr` to change it), whose first address belongs to the
+global zone, which routes for the zones (`ipv4-forwarding`). The agent
+reports the CIDR in `status.podCIDR` of its Machine, the node provider
+picks a free address for each Pod from it and passes it in the Run's
+`spec.podIP` (so that the downward API sees the right address before the
+container starts), and the agent reports the address it gave the zone in
+`status.podIP`. Two Pods on one machine can now listen on the same port,
+which processes, chroots and jails sharing the host's stack could not.
+Other hosts need a route to the pod CIDR through the machine. On the stand
+that was not a plain route: kube-ovn delivers to a virtual machine only
+the addresses it assigned to it and dropped both routed packets and
+IP-in-IP. What worked is a VXLAN link between the Linux host (`ip link add
+... type vxlan`) and the global zone (`dladm create-overlay -e vxlan -s
+direct` with varpd and a VNIC over the overlay, since an overlay link takes
+no address itself), with the route to 10.250.0.0/24 over it and the
+global zone's routes to the Linux pod and service ranges back
+(`hack/stand/zones-vxlan.sh`). Shared IP was not needed.
+
+**Limits.** The provider sums the containers' CPU and memory limits (a
+resource that some container does not limit stays uncapped) and passes
+them in `spec.limits`; the zone gets `capped-cpu` with `ncpus` (500m
+becomes 0.5, `zone.cpu-cap` 50) and `capped-memory` with `physical` and
+`swap` both set to the memory limit. The cap applies to the whole zone,
+its few service processes included, so a very small memory limit would
+need room for them as well.
+
+**Exec.** `kubectl exec` into a zone runs `zlogin <zone>
+/unc/bin/uncontained-agent zone-enter /unc/<run>/root <command>`, which
+chroots into the container's filesystem first; the zone's name is in the
+Run's `status.sandbox`. The channel from the API to the agent belongs to
+the exec work on the provider; until it lands, exec answers 501 as on the
+other systems.
 
 ### Stand and results
 
@@ -510,6 +590,13 @@ addresses like to any pod. The runners' Pods have their runners'
 addresses, which the stand cannot reach, so they are left out of the
 Service; their logs still come through the provider.
 
+This stand ran before zones existed, so illumos ran its Pod with chroot.
+Zones were checked afterwards on a stand of their own, with a Linux node
+and an OmniOS machine: there a Service over a Linux Pod and two replicas
+in two zones gets three endpoints (the Linux Pod's address and the two
+zones' addresses from 10.250.0.0/24), and thirty requests to its ClusterIP
+from the Linux host are answered by all three (see the cast `16b`).
+
 ### Conformance subset
 
 The upstream e2e tests use agnhost and busybox images, which have no
@@ -537,6 +624,22 @@ the downward API as environment: pod name, namespace, pod IP, node name
 Secret and the downward API (pod name, labels) as volumes (`vol-cm`,
 `vol-sec`, `vol-dw`); and deleting a Pod (`delete`).
 
+With zones the script gained two checks: `limits`, a Pod with CPU and
+memory limits runs to completion (on illumos in a capped zone), and `iso`,
+the isolation that the agent reports to the container in
+`UNC_ISOLATION`, compared with the expected one given in `ISO`. On the
+stand of the zones work (one Debian VM with the core, the module and a
+Linux node, one OmniOS VM) the full set passed on Linux and on illumos
+both with zones and with the chroot fallback (`-disable-zones`); there
+the illumos Pod's address is its zone's (`env-dw` with 10.250.0.2), and
+with chroot it is the machine's:
+
+| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete | limits | iso |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | |
+| illumos | provider, zone | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (zone) |
+| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (chroot) |
+
 ### Casts
 
 - **Two modules** (`15-two-modules`): the ResourceDelegation and the units,
@@ -547,6 +650,12 @@ Secret and the downward API (pod name, labels) as volumes (`vol-cm`,
   selector per OS, the Pods Ready on every system, their logs, a Service
   answered by five systems, and `kubectl exec` refused with the provider's
   501.
+- **Zones on illumos** (`16b-illumos-zones`): the illumos node with
+  isolation `zone` and its pod CIDR, two replicas with limits and a Linux
+  Pod Ready in 26 s, one zone per Pod cloned from the template with its
+  VNIC, address and caps, both replicas listening on port 8080 of one
+  machine, a Service answered by the Linux Pod and both zones, and the
+  zones removed with their Pods.
 
 ## Upstreaming
 
