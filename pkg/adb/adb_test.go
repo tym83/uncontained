@@ -3,6 +3,7 @@ package adb
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -59,12 +60,20 @@ func TestRealAdbd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Dial(connect, k); !errors.Is(err, ErrNotPaired) {
+	// Emulator images do not check keys (ro.adb.secure=0); phones refuse
+	// an unpaired key.
+	if c, err := Dial(connect, k); err == nil {
+		t.Logf("adbd accepted an unpaired key: it does not require authentication here")
+		c.Close()
+	} else if !errors.Is(err, ErrNotPaired) {
 		t.Fatalf("an unpaired key: got %v, want ErrNotPaired", err)
+	} else {
+		t.Logf("an unpaired key is refused: %v", err)
 	}
 	if err := Pair(pair, code, k, "uncontained@test"); err != nil {
 		t.Fatal(err)
 	}
+	t.Logf("paired with %s", pair)
 	c, err := Dial(connect, k)
 	if err != nil {
 		t.Fatal(err)
@@ -78,4 +87,17 @@ func TestRealAdbd(t *testing.T) {
 	if !strings.Contains(string(out), "uid=2000(shell)") {
 		t.Fatalf("not shell: %s", out)
 	}
+	// A stream to Chrome's DevTools socket, which adbd opens for us.
+	s, err := c.Open("localabstract:chrome_devtools_remote")
+	if err != nil {
+		t.Logf("Chrome's DevTools socket: %v", err)
+		return
+	}
+	defer s.Close()
+	_ = s.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := s.Write([]byte("GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(s)
+	t.Logf("Chrome over adbd: %s", bytes.TrimSpace(b[bytes.Index(b, []byte("\r\n\r\n"))+4:]))
 }

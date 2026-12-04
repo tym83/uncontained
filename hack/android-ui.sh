@@ -18,7 +18,21 @@ for n in ET.fromstring(sys.stdin.read()).iter("node"):
 # adbd logs the port it listens on ("adbwifi started on port N").
 adb_wifi_port() { adb logcat -d -s adbd:I | grep -o 'adbwifi started on port [0-9]*' | tail -1 | grep -o '[0-9]*$' || true; }
 
-# wireless_debugging_on prints the Wireless debugging port.
+# open_wireless_debugging opens Settings → System → Developer options →
+# Wireless debugging.
+open_wireless_debugging() {
+  adb shell am force-stop com.android.settings
+  adb shell am start -W -a android.settings.SETTINGS >/dev/null
+  sleep 2
+  tap_scroll '^System$' && sleep 2
+  tap_scroll '^Developer options$' && sleep 3
+  tap_scroll '^Wireless debugging$' && sleep 3
+}
+
+# wireless_debugging_on turns Wireless debugging on the way a user does,
+# allowing it on this network for good (Android turns it off again on the
+# next network change for a network that is not allowed), and prints its
+# port.
 wireless_debugging_on() {
   adb shell svc wifi enable || true
   for i in $(seq 60); do
@@ -26,24 +40,22 @@ wireless_debugging_on() {
     sleep 2
   done
   adb shell settings put global development_settings_enabled 1
-  # Developer options are an activity that Settings enables when the user
-  # turns them on; settings put alone leaves it disabled.
-  adb shell pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity' >/dev/null 2>&1 || true
-  adb shell settings put global adb_wifi_enabled 1
-  local p= i ui
-  for i in $(seq 40); do
+  local p= i
+  if [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ] || [ -z "$(adb_wifi_port)" ]; then
+    open_wireless_debugging >&2
+    dump > "$E/wireless-debugging-off.xml"
+    tap '^Use wireless debugging$' < "$E/wireless-debugging-off.xml" >&2 || true
+    sleep 2
+    dump > "$E/wireless-debugging-allow.xml"
+    adb exec-out screencap -p > "$E/wireless-debugging-allow.png"
+    tap 'Always allow on this network' < "$E/wireless-debugging-allow.xml" >&2 || true
+    sleep 1
+    dump | tap '^(Allow|ALLOW)$' >&2 || true
+  fi
+  for i in $(seq 30); do
     p=$(adb_wifi_port)
-    [ -n "$p" ] && break
-    # adbd gives up if Wi-Fi was not connected when the setting changed.
-    if [ $((i % 15)) = 0 ]; then
-      adb shell settings put global adb_wifi_enabled 0; sleep 1; adb shell settings put global adb_wifi_enabled 1
-    fi
-    # Android asks once whether to allow wireless debugging on this network.
-    ui=$(dump || true)
-    if grep -q 'Always allow on this network' <<<"$ui"; then
-      tap 'Always allow on this network' <<<"$ui" >&2 || true
-      sleep 1; dump | tap '^(Allow|ALLOW)$' >&2 || true
-    fi
+    [ -n "$p" ] && [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" = 1 ] && break
+    p=
     sleep 2
   done
   [ -n "$p" ] || { adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi' | tail -10 >&2; return 1; }
@@ -66,12 +78,7 @@ tap_scroll() {
 # debugging → "Pair device with pairing code" and prints "CODE PORT".
 pairing_code() {
   local tag=$1
-  adb shell am force-stop com.android.settings
-  adb shell am start -W -a android.settings.SETTINGS >/dev/null
-  sleep 2
-  tap_scroll '^System$' && sleep 2
-  tap_scroll '^Developer options$' && sleep 3
-  tap_scroll '^Wireless debugging$' && sleep 3
+  open_wireless_debugging
   dump > "$E/$tag-wireless-debugging.xml"
   tap_scroll 'Pair device with pairing code' && sleep 3
   dump > "$E/$tag-pairing-dialog.xml"
