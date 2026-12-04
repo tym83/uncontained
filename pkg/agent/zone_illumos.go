@@ -614,12 +614,31 @@ func ZoneEnter(root string, argv []string) error {
 	if len(argv) == 0 {
 		return errors.New("no command")
 	}
+	// The container's own environment and working directory, from the
+	// spec zone-exec started it with (/unc/<run>.json next to the root);
+	// zlogin passes on none of the agent's.
+	env, dir := os.Environ(), "/"
+	if b, err := os.ReadFile(filepath.Dir(root) + ".json"); err == nil {
+		var zs zoneSpec
+		if json.Unmarshal(b, &zs) == nil {
+			env = append([]string{}, zs.Env...)
+			// exec -it: the agent's pty reaches the zone as stdin.
+			if fi, err := os.Stdin.Stat(); err == nil && fi.Mode()&os.ModeCharDevice != 0 {
+				env = append(env, "TERM=xterm")
+			}
+			if zs.Dir != "" {
+				dir = zs.Dir
+			}
+		}
+	}
 	if err := syscall.Chroot(root); err != nil {
 		return fmt.Errorf("chroot %s: %w", root, err)
 	}
-	_ = os.Chdir("/")
-	p := lookInRootfs("/", argv[0], os.Environ())
-	return syscall.Exec(p, argv, os.Environ())
+	if os.Chdir(dir) != nil {
+		_ = os.Chdir("/")
+	}
+	p := lookInRootfs("/", argv[0], env)
+	return syscall.Exec(p, argv, env)
 }
 
 // zoneCommand builds a command that runs argv inside the zone of a Run,

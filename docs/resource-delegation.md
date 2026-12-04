@@ -514,6 +514,7 @@ process:
 | isolation | how a command enters it |
 |---|---|
 | `jail` (FreeBSD) | `jexec <jail>`: the image driver names the jail after the Run |
+| `zone` (illumos) | `zlogin <zone>` and `zone-enter`, a chroot into the container's filesystem inside the zone (see Zones on illumos) |
 | `chroot` (Linux, illumos) | the same chroot as the main process (`SysProcAttr.Chroot`), with its working directory |
 | `process` | a process in the Run's directory; a path of the image (`/unc-hello`) is taken from the Run's filesystem, any other name from the host's `PATH` |
 
@@ -624,9 +625,10 @@ need room for them as well.
 **Exec.** `kubectl exec` into a zone runs `zlogin <zone>
 /unc/bin/uncontained-agent zone-enter /unc/<run>/root <command>`, which
 chroots into the container's filesystem first; the zone's name is in the
-Run's `status.sandbox`. The channel from the API to the agent belongs to
-the exec work on the provider; until it lands, exec answers 501 as on the
-other systems.
+Run's `status.sandbox`. `zone-enter` takes the container's environment and
+working directory from the spec it was started with (plus `TERM=xterm` on
+a terminal), because zlogin passes none of the agent's. The command reaches
+the agent through the same tunnel as on the other systems.
 
 ### Stand and results
 
