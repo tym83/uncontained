@@ -8,6 +8,15 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Opening restored tabs from the background service. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- Wireless debugging is found over mDNS. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
+    <queries>
+        <package android:name="com.android.chrome" />
+    </queries>
 
     <application
         android:label="uncontained"
@@ -30,6 +39,7 @@
                 <data android:scheme="uncontained" android:host="join" />
             </intent-filter>
         </activity>
+        <receiver android:name=".PairReceiver" android:exported="false" />
         <service
             android:name=".AgentService"
             android:exported="false"

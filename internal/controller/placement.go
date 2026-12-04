@@ -65,6 +65,8 @@ func hasApp(m *api.Machine, app *api.AppSpec) bool {
 		if !ok {
 			continue
 		}
+		// Attributes such as ";restore-only" do not affect placement.
+		rest, _, _ = strings.Cut(rest, ";")
 		if rest == "" {
 			return app.MinMajor == 0
 		}

@@ -187,10 +187,10 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 		"capabilities":    a.Capabilities(),
 		"lastHeartbeat":   now(),
 		"rttMilliseconds": rtt.Milliseconds(),
-		"conditions": []api.Condition{{
+		"conditions": append([]api.Condition{{
 			Type: "Ready", Status: "True", Reason: "AgentHeartbeat",
 			Message: fmt.Sprintf("agent %s, lease renewed", Version), LastTransitionTime: now(),
-		}},
+		}}, extraConditions()...),
 	}
 	if err := a.c.MergePatch(ctx, machinePath(a.o.Name)+"/status", map[string]any{"status": status}, nil); err != nil {
 		a.setErr(err)

@@ -19,6 +19,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "adb" {
+		os.Exit(adbMain(os.Args[2:]))
+	}
 	var (
 		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
 		token       = flag.String("token", "", "bearer token")
@@ -36,8 +39,12 @@ func main() {
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
 		version     = flag.Bool("version", false, "print the version and exit")
+		chromeVer   = flag.String("android-chrome-version", "", "Android: Chrome's major version from PackageManager (empty: not installed)")
+		devtools    = flag.String("chrome-devtools", "", "Android: host:port of the shell helper that proxies Chrome DevTools")
+		devtoolsTok = flag.String("chrome-devtools-token-file", "", "Android: file with the helper's token")
 	)
 	flag.Parse()
+	agent.AndroidChrome.Version, agent.AndroidChrome.DevTools, agent.AndroidChrome.TokenFile = *chromeVer, *devtools, *devtoolsTok
 	if *insecureReg != "" {
 		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
 	}

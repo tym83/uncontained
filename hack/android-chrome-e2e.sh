@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Inside the Android emulator job: Google Chrome as a Program moves from
+# the Linux runner (headless Chrome) to Chrome on the emulator and back,
+# with the same tabs. On the phone, tabs are opened by intents from the
+# app and read through the shell helper; the helper is started over the
+# runner's adb with the script the app writes (the same command the app
+# runs over Wireless debugging after pairing). Leaves the cast
+# 10b-chrome-android, screenshots and logs in e2e/.
+#   hack/android-chrome-e2e.sh APK BIN-DIR
+set -euo pipefail
+APK=$1; BIN=$(cd "$2" && pwd)
+mkdir -p e2e; E=$(cd e2e && pwd); W=$(mktemp -d)
+PKG=dev.uncontained.agent
+export PATH=$BIN:$PATH
+"$BIN/uncontained-apiserver" --data-dir "$W/data" --embedded-etcd-dir "$W/etcd" --secure-port 16443 \
+  --embedded-etcd-port 12379 --tls-san 10.0.2.2 >"$E/apiserver.log" 2>&1 &
+export KUBECONFIG=$W/data/admin.kubeconfig
+for i in $(seq 1 120); do [ -f "$KUBECONFIG" ] && kubectl get ns uncontained-system >/dev/null 2>&1 && break; sleep 1; done
+
+# Chrome on the emulator: no first-run screens.
+adb shell pm path com.android.chrome
+adb shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+adb shell am set-debug-app --persistent com.android.chrome
+adb shell am start -W -a android.intent.action.VIEW -d about:blank com.android.chrome >/dev/null
+sleep 5
+
+# The app, joined by a deep link, with "Display over other apps" granted.
+adb install -r "$APK"
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+adb shell dumpsys deviceidle whitelist +$PKG
+LINK=$("$BIN/kubectl-uncontained" join pixel-emulator --server https://10.0.2.2:16443)
+adb shell "am start -W -a android.intent.action.VIEW -d '$LINK' $PKG"
+kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/pixel-emulator --timeout=180s || {
+  adb shell run-as $PKG cat files/agent.log | tail -50; exit 1; }
+kubectl get machine pixel-emulator -o jsonpath='{.status.capabilities}{"\n"}{.status.conditions}{"\n"}'
+
+# The runner: an agent with headless Chrome.
+"$BIN/uncontained-agent" -join "$("$BIN/kubectl-uncontained" join runner --server https://127.0.0.1:16443)" \
+  -state-dir "$W/runner" >"$E/runner-agent.log" 2>&1 &
+kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/runner --timeout=60s
+
+cat > "$W/chrome.yaml" <<YAML
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata: {name: chrome}
+spec:
+  replicas: 1
+  restartPolicy: Always
+  app:
+    name: google-chrome
+    minMajor: 120
+    args: [--headless=new, https://cozystack.io/, https://kubernetes.io/docs/concepts/architecture/]
+  state: {adapter: chrome-cdp, intervalSeconds: 10}
+YAML
+
+cat > "$W/demo.sh" <<DEMO
+. hack/demo/lib.sh
+B=$BIN; W=$W
+tabs() { kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | python3 -c 'import json,sys; d=json.load(sys.stdin); print("saved on", d["machine"], "("+d["os"]+")"); [print("  ", t["url"]) for t in d["tabs"]]'; }
+on() { until kubectl get run chrome-0 -o jsonpath='{.status.machine}' | grep -qx "\$1"; do sleep 2; done; }
+say "Chrome on the phone is reached by a helper running as the shell user (started over adb)"
+p "adb shell sh /sdcard/Android/data/$PKG/files/start-helper.sh; sleep 3"
+p "kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,CAPABILITIES:.status.capabilities"
+p "kubectl apply -f \$W/chrome.yaml"
+PAUSE=0 p "until kubectl get run chrome-0 >/dev/null 2>&1; do sleep 1; done; kubectl uncontained move chrome-0 --to runner >/dev/null 2>&1 || true; on runner; sleep 15; kubectl get run chrome-0 -o wide"
+say "open one more tab in the runner's Chrome"
+PORT=\$(head -1 \$W/runner/apps/chrome/chrome/DevToolsActivePort)
+p "curl -s -X PUT 'http://127.0.0.1:\$PORT/json/new?https://github.com/tym83/uncontained' | grep -m1 '\"url\"'"
+PAUSE=0 p "sleep 12; tabs"
+p "kubectl uncontained move chrome-0 --to pixel-emulator"
+PAUSE=0 p "on pixel-emulator; sleep 25; kubectl get run chrome-0 -o wide"
+p "kubectl uncontained output chrome-0"
+p "tabs"
+say "open a tab on the phone by hand, then move Chrome back"
+p "adb shell am start -a android.intent.action.VIEW -d https://go.dev/ --ez create_new_tab true com.android.chrome >/dev/null"
+PAUSE=0 p "sleep 15; tabs"
+p "kubectl uncontained move chrome-0 --to runner"
+PAUSE=0 p "on runner; sleep 15; kubectl uncontained output chrome-0 | grep -E 'restoring|opened'"
+p "curl -s http://127.0.0.1:\\\$(head -1 \$W/runner/apps/chrome/chrome/DevToolsActivePort)/json/list | python3 -c 'import json,sys; [print(t[\"url\"]) for t in json.load(sys.stdin) if t[\"type\"]==\"page\"]'"
+p "kubectl get run chrome-0 -o jsonpath='{range .status.history[*]}{.since}  {.os}/{.machine}  ({.reason}){\"\\\\n\"}{end}'"
+DEMO
+adb shell screenrecord --time-limit 180 /sdcard/chrome.mp4 &
+REC=$!
+asciinema rec -q --overwrite --cols 140 --rows 36 -c "bash $W/demo.sh" "$E/10b-chrome-android.cast"
+adb exec-out screencap -p > "$E/10b-chrome-android.png" || true
+kill $REC || true; sleep 3
+adb pull /sdcard/chrome.mp4 "$E/10b-chrome-android.mp4" || true
+adb shell run-as $PKG cat files/agent.log > "$E/agent.log" || true
+kubectl get run chrome-0 -o yaml > "$E/run.yaml"
+
+# Checks: the tabs went to the phone and came back, plus the one opened there.
+python3 - "$W" "$E" <<'PY'
+import json, sys, urllib.request
+W, E = sys.argv[1:]
+port = open(f"{W}/runner/apps/chrome/chrome/DevToolsActivePort").readline().strip()
+urls = {t["url"] for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list")) if t["type"] == "page"}
+want = ["cozystack.io", "kubernetes.io/docs/concepts/architecture", "github.com/tym83/uncontained", "go.dev"]
+hist = open(f"{E}/run.yaml").read()
+missing = [w for w in want if not any(w in u for u in urls)]
+print("runner tabs:", sorted(urls))
+assert not missing, f"missing tabs after the round trip: {missing}"
+assert "pixel-emulator" in hist, "the Run never reached the emulator"
+print("PASS: tabs moved runner -> emulator -> runner")
+PY

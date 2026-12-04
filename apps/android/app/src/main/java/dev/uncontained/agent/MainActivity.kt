@@ -27,6 +27,9 @@ class MainActivity : Activity() {
     private lateinit var name: EditText
     private lateinit var ca: EditText
     private lateinit var status: TextView
+    private lateinit var chrome: TextView
+    private lateinit var pairCode: EditText
+    private lateinit var pairPort: EditText
     private val ui = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +56,21 @@ class MainActivity : Activity() {
         button("Stop") { startService(Intent(this, AgentService::class.java).setAction(AgentService.ACTION_STOP)) }
         status = TextView(this).apply { textSize = 14f; setPadding(0, 24, 0, 0); setTextIsSelectable(true) }
         col.addView(status)
+
+        // Chrome as a Program: tabs move to and from this phone.
+        col.addView(TextView(this).apply { text = "Chrome"; textSize = 18f; setPadding(0, 32, 0, 0) })
+        chrome = TextView(this).apply { textSize = 14f; setTextIsSelectable(true) }
+        col.addView(chrome)
+        button("Allow display over other apps") {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        button("Re-pair with Wireless debugging") { Pairing.begin(this) }
+        pairCode = field("Pairing code (or reply to the notification)", "")
+        pairPort = field("Pairing port, if not found automatically", "")
+        button("Pair") {
+            val code = pairCode.text.toString().trim()
+            if (code.isNotEmpty()) Pairing.submit(applicationContext, code, pairPort.text.toString().trim().toIntOrNull())
+        }
         setContentView(ScrollView(this).apply { addView(col, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) })
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         handle(intent)
@@ -96,6 +114,20 @@ class MainActivity : Activity() {
         startForegroundService(Intent(this, AgentService::class.java))
     }
 
+    private fun refreshChrome() {
+        val version = ChromeHelper.chromeVersion(this)
+        Thread {
+            val helper = ChromeHelper.probe(this)
+            val text = buildString {
+                append(if (version.isEmpty()) "Chrome is not installed.\n" else "Chrome $version\n")
+                append("DevTools helper: ${helper ?: "not running. Tabs can be restored here, but not saved; re-pair to save them."}\n")
+                append("Display over other apps: ${if (Settings.canDrawOverlays(this@MainActivity)) "allowed" else "not allowed, restored tabs arrive as notifications"}\n")
+                if (Pairing.state.isNotEmpty()) append(Pairing.state)
+            }
+            ui.post { chrome.text = text }
+        }.start()
+    }
+
     private fun refresh() {
         val f = AgentService.statusFile(this)
         status.text = try {
@@ -113,6 +145,7 @@ class MainActivity : Activity() {
         } catch (_: Exception) {
             "Not started"
         }
+        refreshChrome()
         ui.postDelayed({ refresh() }, 2000)
     }
 }

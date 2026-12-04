@@ -94,11 +94,14 @@ func findChrome() (path, major string) {
 type appDriver struct{}
 
 func (appDriver) Name() string                  { return "app" }
-func (appDriver) Capabilities(*Agent) []string  { return nil } // reported via SysInfo.Apps
+func (appDriver) Capabilities(*Agent) []string  { return androidChromeCapabilities() } // desktop apps come via SysInfo.Apps
 func (appDriver) Accepts(spec api.RunSpec) bool { return spec.App != nil }
 func (appDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, restore []byte) (process, error) {
 	if spec.App.Name != "google-chrome" {
 		return nil, fmt.Errorf("no driver for app %q", spec.App.Name)
+	}
+	if runtime.GOOS == "android" {
+		return startAndroidChrome(s, spec, restore)
 	}
 	bin, _ := findChrome()
 	if bin == "" {
@@ -215,19 +218,27 @@ func (p *chromeProcess) snapshot() ([]byte, error) {
 		return nil, err
 	}
 	port := strings.TrimSpace(strings.SplitN(string(raw), "\n", 2)[0])
-	c := http.Client{Timeout: 3 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/json/list")
+	return cdpTabs(&http.Client{Timeout: 3 * time.Second}, "http://127.0.0.1:"+port, p.machine, p.os)
+}
+
+// cdpTabs lists the open http(s) pages of the Chrome whose DevTools HTTP
+// endpoint is at base, as a chrome-cdp checkpoint.
+func cdpTabs(c *http.Client, base, machine, os string) ([]byte, error) {
+	resp, err := c.Get(base + "/json/list")
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("devtools: %s", resp.Status)
+	}
 	var targets []struct {
 		Type, Title, URL string
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&targets); err != nil {
 		return nil, err
 	}
-	st := chromeState{Machine: p.machine, OS: p.os, Tabs: []chromeTab{}}
+	st := chromeState{Machine: machine, OS: os, Tabs: []chromeTab{}}
 	for _, t := range targets {
 		if t.Type == "page" && (strings.HasPrefix(t.URL, "http://") || strings.HasPrefix(t.URL, "https://")) {
 			st.Tabs = append(st.Tabs, chromeTab{Title: t.Title, URL: t.URL})
