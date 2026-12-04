@@ -63,7 +63,6 @@ class AgentService : Service() {
             File(dir, "ca.crt").writeText(cfg.ca)
             args += listOf("-ca-file", File(dir, "ca.crt").path)
         }
-        ChromeHelper.writeScript(this)
         ChromeHelper.discover(this)
         val log = logFile(this)
         while (running) {
@@ -72,8 +71,8 @@ class AgentService : Service() {
                 val chrome = ChromeHelper.chromeVersion(this)
                 val full = args + if (chrome.isEmpty()) emptyList() else listOf(
                     "-android-chrome-version", chrome,
-                    "-chrome-devtools", "127.0.0.1:${ChromeHelper.port(this)}",
-                    "-chrome-devtools-token-file", ChromeHelper.tokenFile(this).path,
+                    "-adb-key-dir", ChromeHelper.keyDir(this).path,
+                    "-adb-port-file", ChromeHelper.portFile(this).path,
                 )
                 val p = ProcessBuilder(full).directory(dir).redirectErrorStream(true).start()
                 proc = p

@@ -1,0 +1,79 @@
+# Shell functions that drive Settings on the emulator over adb: turn on
+# Wireless debugging and read a pairing code from the screen. Source this
+# file; E must name a directory for screenshots and UI dumps.
+
+dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb exec-out cat /sdcard/ui.xml; }
+
+tap() { # tap the centre of the first node whose text matches $1 (UI dump on stdin)
+  python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+pat = re.compile(sys.argv[1])
+for n in ET.fromstring(sys.stdin.read()).iter("node"):
+    if pat.search(n.get("text", "")):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2); break
+' "$1" | { read -r x y || { echo "no node matching $1" >&2; return 1; }; adb shell input tap "$x" "$y"; }
+}
+
+# adbd logs the port it listens on ("adbwifi started on port N").
+adb_wifi_port() { adb logcat -d -s adbd:I | grep -o 'adbwifi started on port [0-9]*' | tail -1 | grep -o '[0-9]*$' || true; }
+
+# wireless_debugging_on prints the Wireless debugging port.
+wireless_debugging_on() {
+  adb shell svc wifi enable || true
+  for i in $(seq 60); do
+    adb shell dumpsys wifi 2>/dev/null | grep -q 'Supplicant state: COMPLETED' && break
+    sleep 2
+  done
+  adb shell settings put global development_settings_enabled 1
+  # Developer options are an activity that Settings enables when the user
+  # turns them on; settings put alone leaves it disabled.
+  adb shell pm enable 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity' >/dev/null 2>&1 || true
+  adb shell settings put global adb_wifi_enabled 1
+  local p= i ui
+  for i in $(seq 40); do
+    p=$(adb_wifi_port)
+    [ -n "$p" ] && break
+    # adbd gives up if Wi-Fi was not connected when the setting changed.
+    if [ $((i % 15)) = 0 ]; then
+      adb shell settings put global adb_wifi_enabled 0; sleep 1; adb shell settings put global adb_wifi_enabled 1
+    fi
+    # Android asks once whether to allow wireless debugging on this network.
+    ui=$(dump || true)
+    if grep -q 'Always allow on this network' <<<"$ui"; then
+      tap 'Always allow on this network' <<<"$ui" >&2 || true
+      sleep 1; dump | tap '^(Allow|ALLOW)$' >&2 || true
+    fi
+    sleep 2
+  done
+  [ -n "$p" ] || { adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi' | tail -10 >&2; return 1; }
+  sleep 3; adb_wifi_port
+}
+
+# pairing_code opens "Pair device with pairing code" and prints "CODE PORT".
+pairing_code() {
+  local tag=$1 i
+  adb shell am start -n 'com.android.settings/.Settings$DevelopmentSettingsDashboardActivity' \
+    --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
+  sleep 3
+  for i in $(seq 10); do
+    dump > "$E/$tag-developer-options.xml"
+    tap '^Wireless debugging$' < "$E/$tag-developer-options.xml" 2>/dev/null && break
+    adb shell input swipe 500 1500 500 700 300; sleep 1
+  done
+  sleep 3
+  for i in $(seq 5); do
+    dump > "$E/$tag-wireless-debugging.xml"
+    tap 'Pair device with pairing code' < "$E/$tag-wireless-debugging.xml" 2>/dev/null && break
+    sleep 2
+  done
+  sleep 3
+  dump > "$E/$tag-pairing-dialog.xml"
+  adb exec-out screencap -p > "$E/$tag-pairing-dialog.png"
+  python3 -c '
+import re, sys, xml.etree.ElementTree as ET
+texts = [n.get("text", "") for n in ET.parse(sys.argv[1]).iter("node")]
+code = next(t for t in texts if re.fullmatch(r"\d{6}", t))
+port = next(re.search(r":(\d+)$", t).group(1) for t in texts if re.search(r"\d+\.\d+\.\d+\.\d+:\d+$", t))
+print(code, port)' "$E/$tag-pairing-dialog.xml"
+}

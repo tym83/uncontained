@@ -238,15 +238,19 @@ type StatusSummary struct {
 	RTTMillis     int64    `json:"rttMilliseconds"`
 	Error         string   `json:"error,omitempty"`
 	Runs          []string `json:"runs"`
+	// Conditions besides Ready, such as ChromeDevTools on Android.
+	Conditions []api.Condition `json:"conditions,omitempty"`
 }
 
 func (a *Agent) writeStatusFile() {
 	if a.o.StatusFile == "" {
 		return
 	}
+	conds := extraConditions()
 	a.mu.Lock()
 	s := StatusSummary{Machine: a.o.Name, Server: a.c.Server, OS: a.info.OS, OSVersion: a.info.OSVersion,
-		Registered: !a.lastOK.IsZero(), RTTMillis: a.lastRTT.Milliseconds(), Error: a.lastErr, Runs: []string{}}
+		Registered: !a.lastOK.IsZero(), RTTMillis: a.lastRTT.Milliseconds(), Error: a.lastErr, Runs: []string{},
+		Conditions: conds}
 	if !a.lastOK.IsZero() {
 		s.LastHeartbeat = a.lastOK.UTC().Format(time.RFC3339)
 	}

@@ -40,6 +40,10 @@
             </intent-filter>
         </activity>
         <receiver android:name=".PairReceiver" android:exported="false" />
+        <receiver
+            android:name=".PairCommandReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
         <service
             android:name=".AgentService"
             android:exported="false"

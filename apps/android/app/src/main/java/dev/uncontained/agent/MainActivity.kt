@@ -116,16 +116,22 @@ class MainActivity : Activity() {
 
     private fun refreshChrome() {
         val version = ChromeHelper.chromeVersion(this)
-        Thread {
-            val helper = ChromeHelper.probe(this)
-            val text = buildString {
-                append(if (version.isEmpty()) "Chrome is not installed.\n" else "Chrome $version\n")
-                append("DevTools helper: ${helper ?: "not running. Tabs can be restored here, but not saved; re-pair to save them."}\n")
-                append("Display over other apps: ${if (Settings.canDrawOverlays(this@MainActivity)) "allowed" else "not allowed, restored tabs arrive as notifications"}\n")
-                if (Pairing.state.isNotEmpty()) append(Pairing.state)
+        val cond = try {
+            val cs = JSONObject(AgentService.statusFile(this).readText()).optJSONArray("conditions")
+            (0 until (cs?.length() ?: 0)).map { cs!!.getJSONObject(it) }.firstOrNull { it.optString("type") == "ChromeDevTools" }
+        } catch (_: Exception) {
+            null
+        }
+        chrome.text = buildString {
+            append(if (version.isEmpty()) "Chrome is not installed.\n" else "Chrome $version\n")
+            when {
+                cond == null -> append("Tabs: waiting for the agent\n")
+                cond.optString("status") == "True" -> append("Tabs are saved and restored on this phone.\n")
+                else -> append("Tabs can be restored here but not saved: ${cond.optString("message")}\n")
             }
-            ui.post { chrome.text = text }
-        }.start()
+            append("Display over other apps: ${if (Settings.canDrawOverlays(this@MainActivity)) "allowed" else "not allowed, restored tabs arrive as notifications"}\n")
+            if (Pairing.state.isNotEmpty()) append(Pairing.state)
+        }
     }
 
     private fun refresh() {

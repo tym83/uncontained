@@ -15,8 +15,7 @@ import kotlin.concurrent.thread
  * One-time pairing with Wireless debugging. The pairing code is shown in a
  * dialog in Settings that closes when the user switches apps, so the code
  * is typed into a notification reply (as Shizuku does) or, in split
- * screen, into the app. Ports come from mDNS; after pairing the helper is
- * started over the same adb connection.
+ * screen, into the app. Ports come from mDNS or are given by hand.
  */
 object Pairing {
     private const val CHANNEL = "pairing"
@@ -56,8 +55,9 @@ object Pairing {
         }
     }
 
-    /** Pairs with the code and starts the helper; the ports may be given by hand. */
+    /** Pairs with the code, then connects; the ports may be given by hand. */
     fun submit(ctx: Context, code: String, pairPort: Int? = null, connectPort: Int? = null): Thread = thread {
+        ChromeHelper.discover(ctx)
         notify(ctx, "Pairing...", false)
         val pp = pairPort ?: waitPort(ChromeHelper.PAIRING)
         if (pp == null) {
@@ -69,44 +69,37 @@ object Pairing {
             notify(ctx, "Pairing failed: $out", true)
             return@thread
         }
-        startHelper(ctx, connectPort)
+        connect(ctx, connectPort)
     }
 
-    /** Starts the helper with an existing pairing (after a reboot, if Wireless debugging is on). */
-    fun startHelper(ctx: Context, connectPort: Int? = null): Boolean {
+    /** Connects with the existing pairing; false if it could not. */
+    fun connect(ctx: Context, connectPort: Int? = null): Boolean {
         val cp = connectPort ?: waitPort(ChromeHelper.CONNECT)
         if (cp == null) {
-            notify(ctx, "Paired, but Wireless debugging is not reachable. Turn it on and tap Re-pair.", false)
+            notify(ctx, "Wireless debugging is not reachable. Turn it on and tap Re-pair.", false)
             return false
         }
-        val (rc, out) = ChromeHelper.startOverAdb(ctx, cp)
-        if (rc == 3) {
-            notify(ctx, "This phone does not know the app's key yet: enter a pairing code.", true)
-            return false
+        val (rc, out) = ChromeHelper.check(ctx, cp)
+        return when (rc) {
+            0 -> { notify(ctx, "Chrome access is ready: tabs can now move to and from this phone.", false); true }
+            3 -> { notify(ctx, "This phone does not know the app's key yet: enter a pairing code.", true); false }
+            else -> { notify(ctx, "Could not connect to Wireless debugging: $out", false); false }
         }
-        if (rc != 0) {
-            notify(ctx, "Could not start the helper: $out", false)
-            return false
-        }
-        Thread.sleep(1500)
-        val ok = ChromeHelper.probe(ctx) != null
-        notify(ctx, if (ok) "Chrome access is ready: tabs can now move to and from this phone." else "The helper did not start: $out", false)
-        return ok
     }
 
     /**
-     * After a reboot the pairing is still there: try to start the helper
-     * over Wireless debugging first, and ask for a code only if that fails.
+     * After a reboot the pairing is still there: connect first, and ask for
+     * a code only if that fails.
      */
     fun repair(ctx: Context) {
-        if (!java.io.File(ctx.filesDir, "adb/adbkey").exists()) {
+        if (!ChromeHelper.paired(ctx)) {
             begin(ctx)
             return
         }
         ChromeHelper.discover(ctx)
         thread {
-            notify(ctx, "Starting the Chrome helper over Wireless debugging...", false)
-            if (!startHelper(ctx)) begin(ctx)
+            notify(ctx, "Connecting to Wireless debugging...", false)
+            if (!connect(ctx)) begin(ctx)
         }
     }
 
@@ -124,5 +117,20 @@ class PairReceiver : BroadcastReceiver() {
         val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Pairing.KEY_CODE)?.toString() ?: return
         val pending = goAsync()
         Pairing.submit(ctx.applicationContext, code).also { thread { it.join(); pending.finish() } }
+    }
+}
+
+/**
+ * The pairing code with its ports from a computer over adb, for tests that
+ * read the code from the screen:
+ * adb shell am broadcast -n dev.uncontained.agent/.PairCommandReceiver --es code 123456 --es pair_port N --es connect_port M
+ * Only senders holding DUMP (the shell user, the system) may send it.
+ */
+class PairCommandReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val code = intent.getStringExtra("code") ?: return
+        val pending = goAsync()
+        Pairing.submit(ctx.applicationContext, code, intent.getStringExtra("pair_port")?.toIntOrNull(),
+            intent.getStringExtra("connect_port")?.toIntOrNull()).also { thread { it.join(); pending.finish() } }
     }
 }

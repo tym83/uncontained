@@ -40,11 +40,11 @@ func main() {
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
 		version     = flag.Bool("version", false, "print the version and exit")
 		chromeVer   = flag.String("android-chrome-version", "", "Android: Chrome's major version from PackageManager (empty: not installed)")
-		devtools    = flag.String("chrome-devtools", "", "Android: host:port of the shell helper that proxies Chrome DevTools")
-		devtoolsTok = flag.String("chrome-devtools-token-file", "", "Android: file with the helper's token")
+		adbKeyDir   = flag.String("adb-key-dir", "", "Android: directory with the key paired with Wireless debugging")
+		adbPortFile = flag.String("adb-port-file", "", "Android: file with the current Wireless debugging port")
 	)
 	flag.Parse()
-	agent.AndroidChrome.Version, agent.AndroidChrome.DevTools, agent.AndroidChrome.TokenFile = *chromeVer, *devtools, *devtoolsTok
+	agent.AndroidChrome.Version, agent.AndroidChrome.ADBKeyDir, agent.AndroidChrome.ADBPortFile = *chromeVer, *adbKeyDir, *adbPortFile
 	if *insecureReg != "" {
 		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
 	}

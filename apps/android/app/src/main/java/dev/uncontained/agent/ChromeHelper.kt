@@ -6,92 +6,33 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
 import java.io.File
-import java.net.InetSocketAddress
 import java.net.NetworkInterface
-import java.net.Socket
-import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The Chrome DevTools helper: its port and token, the script that starts it
- * as the shell user, pairing with Wireless debugging (once) and starting
- * the helper over that adb connection. The adb protocol itself is in the
- * Go agent ("uncontained-agent adb pair|exec").
+ * Access to Chrome's DevTools socket through Wireless debugging. SELinux
+ * lets only adbd connect to an app's socket, so the agent asks adbd to
+ * open it, over an adb connection authenticated with a key that the user
+ * pairs once. This object finds the Wireless debugging ports over mDNS,
+ * keeps the current connection port in a file the agent reads, and runs
+ * "uncontained-agent adb pair|exec" for pairing and checks.
  */
 object ChromeHelper {
     const val TAG = "uncontained"
     const val CHROME = "com.android.chrome"
-    const val PID_FILE = "/data/local/tmp/uncontained-helper.pid"
-
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("helper", Context.MODE_PRIVATE)
-
-    fun port(ctx: Context): Int {
-        val p = prefs(ctx)
-        var port = p.getInt("port", 0)
-        if (port == 0) {
-            port = 20000 + SecureRandom().nextInt(40000)
-            p.edit().putInt("port", port).apply()
-        }
-        return port
-    }
-
-    fun token(ctx: Context): String {
-        val p = prefs(ctx)
-        var t = p.getString("token", null)
-        if (t == null) {
-            val b = ByteArray(24).also { SecureRandom().nextBytes(it) }
-            t = b.joinToString("") { "%02x".format(it) }
-            p.edit().putString("token", t).apply()
-        }
-        return t
-    }
-
-    fun tokenFile(ctx: Context): File = File(ctx.filesDir, "devtools-token").also { it.writeText(token(ctx)) }
+    const val PAIRING = "_adb-tls-pairing._tcp"
+    const val CONNECT = "_adb-tls-connect._tcp"
 
     /** Chrome's major version, or "" when it is not installed. */
     fun chromeVersion(ctx: Context): String = try {
-        val v = ctx.packageManager.getPackageInfo(CHROME, 0).versionName ?: ""
-        v.substringBefore('.')
+        (ctx.packageManager.getPackageInfo(CHROME, 0).versionName ?: "").substringBefore('.')
     } catch (_: Exception) {
         ""
     }
 
-    /** The shell command that (re)starts the helper. */
-    fun startCommand(ctx: Context): String {
-        val apk = ctx.applicationInfo.sourceDir
-        // The helper writes its pid file, so that a restart replaces it
-        // (pkill -f would also match this very command line).
-        return "kill \$(cat $PID_FILE 2>/dev/null) 2>/dev/null; " +
-            "CLASSPATH=$apk setsid app_process /system/bin --nice-name=uncontained-helper " +
-            "dev.uncontained.agent.Helper ${port(ctx)} ${token(ctx)} </dev/null >/dev/null 2>&1 & echo started"
-    }
-
-    /**
-     * Writes the same command as a script that can also be started from a
-     * computer over USB: adb shell sh /sdcard/Android/data/dev.uncontained.agent/files/start-helper.sh
-     */
-    fun writeScript(ctx: Context): File? {
-        val dir = ctx.getExternalFilesDir(null) ?: return null
-        return File(dir, "start-helper.sh").also {
-            it.writeText("#!/system/bin/sh\n# Starts the uncontained Chrome DevTools helper as the shell user.\n${startCommand(ctx)}\n")
-        }
-    }
-
-    /** "running", "running, Chrome closed" or null when the helper is not reachable. */
-    fun probe(ctx: Context): String? = try {
-        Socket().use { s ->
-            s.connect(InetSocketAddress("127.0.0.1", port(ctx)), 1000)
-            s.soTimeout = 2000
-            s.getOutputStream().write((token(ctx) + "\n").toByteArray())
-            val line = s.getInputStream().bufferedReader().readLine()
-            when (line) {
-                "OK" -> "running"
-                null -> null
-                else -> if (line.startsWith("NOCHROME")) "running, Chrome is not open" else null
-            }
-        }
-    } catch (_: Exception) {
-        null
-    }
+    fun keyDir(ctx: Context) = File(ctx.filesDir, "adb")
+    fun portFile(ctx: Context) = File(ctx.filesDir, "adb-port")
+    fun paired(ctx: Context) = File(keyDir(ctx), "adbkey").exists()
 
     private fun agent(ctx: Context, vararg args: String): Pair<Int, String> {
         val bin = File(ctx.applicationInfo.nativeLibraryDir, "libuncontained_agent.so").path
@@ -100,38 +41,40 @@ object ChromeHelper {
         return p.waitFor() to out.trim()
     }
 
-    private fun keyDir(ctx: Context) = File(ctx.filesDir, "adb").path
-
     fun pair(ctx: Context, port: Int, code: String): Pair<Boolean, String> {
-        val (rc, out) = agent(ctx, "pair", "-port", port.toString(), "-code", code, "-key-dir", keyDir(ctx),
+        val (rc, out) = agent(ctx, "pair", "-port", port.toString(), "-code", code, "-key-dir", keyDir(ctx).path,
             "-name", "uncontained@${Build.MODEL.replace(' ', '-')}")
         Log.i(TAG, "pair: $rc $out")
         return (rc == 0) to out
     }
 
-    /** Starts the helper over Wireless debugging; exit code 3 means "not paired". */
-    fun startOverAdb(ctx: Context, port: Int): Pair<Int, String> {
-        writeScript(ctx)
-        // adbd runs exec: commands with sh -c.
-        val (rc, out) = agent(ctx, "exec", "-port", port.toString(), "-key-dir", keyDir(ctx), startCommand(ctx))
-        Log.i(TAG, "start helper: $rc $out")
+    /**
+     * Connects to adbd on the Wireless debugging port and runs `id`; on
+     * success the port is kept for the agent. Exit code 3 means the phone
+     * does not know the key.
+     */
+    fun check(ctx: Context, port: Int): Pair<Int, String> {
+        val (rc, out) = agent(ctx, "exec", "-port", port.toString(), "-key-dir", keyDir(ctx).path, "id")
+        Log.i(TAG, "adb check: $rc $out")
+        if (rc == 0) portFile(ctx).writeText(port.toString())
         return rc to out
     }
 
     /** Ports of this device's adb services found over mDNS, by service type. */
-    val ports = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    const val PAIRING = "_adb-tls-pairing._tcp"
-    const val CONNECT = "_adb-tls-connect._tcp"
+    val ports = ConcurrentHashMap<String, Int>()
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
 
     private fun isLocal(info: NsdServiceInfo): Boolean {
         val host = info.host ?: return false
+        if (host.isLoopbackAddress) return true
         return NetworkInterface.getNetworkInterfaces().toList().any { i -> i.inetAddresses.toList().any { it == host } }
     }
 
+    @Synchronized
     fun discover(ctx: Context) {
         if (listeners.isNotEmpty()) return
-        val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
+        val app = ctx.applicationContext
+        val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
         for (type in listOf(PAIRING, CONNECT)) {
             val l = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(t: String) {}
@@ -139,16 +82,20 @@ object ChromeHelper {
                 override fun onStartDiscoveryFailed(t: String, e: Int) { Log.w(TAG, "nsd $t: $e") }
                 override fun onStopDiscoveryFailed(t: String, e: Int) {}
                 override fun onServiceLost(info: NsdServiceInfo) {
-                    if (type == PAIRING) ports.remove(type)
+                    ports.remove(type)
                 }
                 @Suppress("DEPRECATION")
                 override fun onServiceFound(info: NsdServiceInfo) {
                     nsd.resolveService(info, object : NsdManager.ResolveListener {
                         override fun onResolveFailed(i: NsdServiceInfo, e: Int) {}
                         override fun onServiceResolved(i: NsdServiceInfo) {
-                            if (isLocal(i)) {
-                                ports[type] = i.port
-                                Log.i(TAG, "found $type on port ${i.port}")
+                            if (!isLocal(i)) return
+                            ports[type] = i.port
+                            Log.i(TAG, "found $type on port ${i.port}")
+                            // A new connection port after Wireless debugging was
+                            // turned back on: use it if our key still works.
+                            if (type == CONNECT && paired(app) && portFile(app).readTextOrNull() != i.port.toString()) {
+                                Thread { check(app, i.port) }.start()
                             }
                         }
                     })
@@ -159,9 +106,5 @@ object ChromeHelper {
         }
     }
 
-    fun stopDiscovery(ctx: Context) {
-        val nsd = ctx.getSystemService(Context.NSD_SERVICE) as NsdManager
-        listeners.forEach { try { nsd.stopServiceDiscovery(it) } catch (_: Exception) {} }
-        listeners.clear()
-    }
+    private fun File.readTextOrNull() = try { readText().trim() } catch (_: Exception) { null }
 }

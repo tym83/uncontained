@@ -3,7 +3,6 @@
 package agent
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,22 +16,26 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tym83/uncontained/pkg/adb"
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
 )
 
 // Chrome on Android. The agent cannot start Chrome itself or reach its
-// DevTools socket (localabstract:chrome_devtools_remote accepts only the
-// shell user, root and Chrome), so the app helps in two ways:
+// DevTools socket: localabstract:chrome_devtools_remote is open to the shell
+// user, root and Chrome, and SELinux lets only adbd connect to an app's
+// socket. So the app helps in two ways:
 //
 //   - it opens pages: the agent writes "@uncontained open-url <url>" lines
 //     to stdout and the app's service sends VIEW intents to Chrome;
-//   - a helper it started as the shell user over Wireless debugging proxies
-//     the DevTools socket to a loopback port, guarded by a token.
+//   - it pairs once with Wireless debugging, and the agent asks adbd over
+//     that connection to open the DevTools socket for it (pkg/adb), the
+//     way "adb forward" does.
 //
-// Without the helper (after a reboot, until the user re-pairs) the phone is
-// a restore-only target: tabs arrive, no checkpoint leaves.
+// Without Wireless debugging (after a reboot, until the user turns it on and
+// re-pairs) the phone is a restore-only target: tabs arrive, no checkpoint
+// leaves.
 
-// ConditionChromeDevTools reports whether the helper is reachable.
+// ConditionChromeDevTools reports whether the DevTools socket is reachable.
 const ConditionChromeDevTools = "ChromeDevTools"
 
 var stdoutMu sync.Mutex
@@ -44,58 +47,42 @@ func appCommand(verb, arg string) {
 	fmt.Fprintf(os.Stdout, "@uncontained %s %s\n", verb, arg)
 }
 
-// devtoolsDial connects to the helper and passes the token. It returns
-// errNoChrome when the helper runs but Chrome's socket is not there.
-var errNoChrome = errors.New("the helper runs, but Chrome is not running")
+// errNoChrome means adbd is reachable but Chrome's socket is not there.
+var errNoChrome = errors.New("Chrome is not running")
 
-func devtoolsDial(ctx context.Context) (net.Conn, error) {
-	if AndroidChrome.DevTools == "" {
-		return nil, errors.New("no helper configured")
-	}
-	tok, err := os.ReadFile(AndroidChrome.TokenFile)
-	if err != nil {
-		return nil, err
-	}
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", AndroidChrome.DevTools)
-	if err != nil {
-		return nil, err
-	}
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err := c.Write(append([]byte(strings.TrimSpace(string(tok))), '\n')); err != nil {
-		c.Close()
-		return nil, err
-	}
-	line, err := bufio.NewReader(&oneByte{c}).ReadString('\n')
-	if err != nil {
-		c.Close()
-		return nil, fmt.Errorf("helper: %w", err)
-	}
-	line = strings.TrimSpace(line)
-	switch {
-	case line == "OK":
-		_ = c.SetDeadline(time.Time{})
-		return c, nil
-	case strings.HasPrefix(line, "NOCHROME"):
-		c.Close()
-		if why := strings.TrimSpace(strings.TrimPrefix(line, "NOCHROME")); why != "" {
-			return nil, fmt.Errorf("%w (%s)", errNoChrome, why)
-		}
-		return nil, errNoChrome
-	}
-	c.Close()
-	return nil, fmt.Errorf("helper answered %q", line)
+var adbKey struct {
+	sync.Mutex
+	k *adb.Key
 }
 
-// oneByte reads one byte at a time so that the status line is consumed
-// without swallowing what Chrome sends after it.
-type oneByte struct{ c net.Conn }
-
-func (o *oneByte) Read(p []byte) (int, error) {
-	if len(p) > 1 {
-		p = p[:1]
+// devtoolsDial opens Chrome's DevTools socket through adbd.
+func devtoolsDial(ctx context.Context) (net.Conn, error) {
+	if AndroidChrome.ADBKeyDir == "" || AndroidChrome.ADBPortFile == "" {
+		return nil, errors.New("Wireless debugging is not set up")
 	}
-	return o.c.Read(p)
+	raw, err := os.ReadFile(AndroidChrome.ADBPortFile)
+	if err != nil {
+		return nil, errors.New("Wireless debugging is off or not paired")
+	}
+	adbKey.Lock()
+	if adbKey.k == nil {
+		if adbKey.k, err = adb.LoadOrCreateKey(AndroidChrome.ADBKeyDir); err != nil {
+			adbKey.Unlock()
+			return nil, err
+		}
+	}
+	k := adbKey.k
+	adbKey.Unlock()
+	c, err := adb.Dial(net.JoinHostPort("127.0.0.1", strings.TrimSpace(string(raw))), k)
+	if err != nil {
+		return nil, fmt.Errorf("Wireless debugging: %w", err)
+	}
+	s, err := c.Open("localabstract:chrome_devtools_remote")
+	if err != nil {
+		c.Close()
+		return nil, fmt.Errorf("%w (%v)", errNoChrome, err)
+	}
+	return s, nil
 }
 
 var helperState struct {
@@ -104,15 +91,15 @@ var helperState struct {
 	err error
 }
 
-// helperErr probes the helper at most every 10 seconds; nil means it runs
-// (Chrome itself may be stopped).
+// helperErr checks at most every 30 seconds whether adbd can be reached
+// over Wireless debugging; nil means it can (Chrome itself may be closed).
 func helperErr() error {
 	helperState.Lock()
 	defer helperState.Unlock()
-	if time.Since(helperState.at) < 10*time.Second {
+	if time.Since(helperState.at) < 30*time.Second {
 		return helperState.err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c, err := devtoolsDial(ctx)
 	if c != nil {
@@ -141,12 +128,12 @@ func androidChromeConditions() []api.Condition {
 		return nil
 	}
 	if err := helperErr(); err != nil {
-		return []api.Condition{{Type: ConditionChromeDevTools, Status: "False", Reason: "HelperNotRunning",
+		return []api.Condition{{Type: ConditionChromeDevTools, Status: "False", Reason: "WirelessDebuggingUnavailable",
 			Message:            "the Chrome DevTools helper is not running (" + err.Error() + "); re-pair in the app. Until then tabs can be restored here but not saved.",
 			LastTransitionTime: now()}}
 	}
-	return []api.Condition{{Type: ConditionChromeDevTools, Status: "True", Reason: "HelperRunning",
-		Message: "tabs are read over DevTools through the shell helper", LastTransitionTime: now()}}
+	return []api.Condition{{Type: ConditionChromeDevTools, Status: "True", Reason: "WirelessDebugging",
+		Message: "tabs are read over DevTools through adbd (Wireless debugging)", LastTransitionTime: now()}}
 }
 
 func devtoolsClient() *http.Client {

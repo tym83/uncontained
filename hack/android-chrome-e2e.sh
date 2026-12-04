@@ -2,9 +2,10 @@
 # Inside the Android emulator job: Google Chrome as a Program moves from
 # the Linux runner (headless Chrome) to Chrome on the emulator and back,
 # with the same tabs. On the phone, tabs are opened by intents from the
-# app and read through the shell helper; the helper is started over the
-# runner's adb with the script the app writes (the same command the app
-# runs over Wireless debugging after pairing). Leaves the cast
+# app and read over the DevTools protocol through adbd, which the agent
+# Chrome is reached through adbd over Wireless debugging: the app pairs with
+# a code this script reads from the screen and passes to the app, as the
+# user types it. Leaves the cast
 # 10b-chrome-android, screenshots and logs in e2e/.
 #   hack/android-chrome-e2e.sh APK BIN-DIR
 set -euo pipefail
@@ -33,11 +34,21 @@ LINK=$("$BIN/kubectl-uncontained" join pixel-emulator --server https://10.0.2.2:
 adb shell "am start -W -a android.intent.action.VIEW -d '$LINK' $PKG"
 kubectl wait --for=jsonpath='{.status.conditions[0].status}'=True machine/pixel-emulator --timeout=180s || {
   adb logcat -d -s uncontained-agent:V uncontained:V | tail -50; exit 1; }
-kubectl get machine pixel-emulator -o jsonpath='{.status.capabilities}{"\n"}{.status.conditions}{"\n"}'
-# Diagnostics: is Chrome's DevTools socket there, and does adb reach it?
-adb shell grep -a devtools_remote /proc/net/unix || echo "no devtools socket"
-adb forward tcp:19222 localabstract:chrome_devtools_remote && curl -s -m 5 http://127.0.0.1:19222/json/version || echo "adb forward to Chrome failed"
-adb forward --remove tcp:19222 || true
+kubectl get machine pixel-emulator -o jsonpath='{.status.capabilities}{"\n"}'
+
+# Pair the app with Wireless debugging, as a user would with the code.
+. hack/android-ui.sh
+P=$(wireless_debugging_on)
+read -r CODE PAIR < <(pairing_code app)
+echo "pairing the app: code $CODE, pairing port $PAIR, Wireless debugging port $P"
+adb shell am broadcast -n $PKG/.PairCommandReceiver --es code "$CODE" --es pair_port "$PAIR" --es connect_port "$P"
+for i in $(seq 60); do
+  kubectl get machine pixel-emulator -o jsonpath='{.status.capabilities}' | grep -q 'google-chrome@[0-9]*"' && break
+  sleep 2
+done
+adb logcat -d -s uncontained:V | grep -E 'pair|adb check' || true
+adb exec-out screencap -p > "$E/app-paired.png" || true
+adb shell input keyevent KEYCODE_HOME
 
 # The runner: an agent with headless Chrome.
 "$BIN/uncontained-agent" -join "$("$BIN/kubectl-uncontained" join runner --server https://127.0.0.1:16443)" \
@@ -64,8 +75,7 @@ B=$BIN; W=$W
 tabs() { kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | python3 -c 'import json,sys; d=json.load(sys.stdin); print("saved on", d["machine"], "("+d["os"]+")"); [print("  ", t["url"]) for t in d["tabs"]]' 2>/dev/null || echo "no checkpoint"; }
 on() { for i in \$(seq 90); do kubectl get run chrome-0 -o jsonpath='{.status.machine}' | grep -qx "\$1" && return 0; sleep 2; done; echo "chrome-0 did not reach \$1"; kubectl get run chrome-0 -o yaml; exit 1; }
 first() { for i in \$(seq 60); do kubectl get run chrome-0 >/dev/null 2>&1 && break; sleep 1; done; kubectl uncontained move chrome-0 --to runner >/dev/null 2>&1 || true; on runner; }
-say "Chrome on the phone is reached by a helper running as the shell user (started over adb)"
-p "adb shell sh /sdcard/Android/data/$PKG/files/start-helper.sh; sleep 3"
+say "the app on the phone is paired with Wireless debugging: the agent reads Chrome's tabs through adbd"
 p "kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,CAPABILITIES:.status.capabilities"
 p "kubectl apply -f \$W/chrome.yaml"
 PAUSE=0 p "first; sleep 15; kubectl get run chrome-0 -o wide"
