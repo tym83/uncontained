@@ -14,6 +14,8 @@
 #           unc-mod-proxy          stock kube-proxy               }
 #
 # Usage (as root):  BIN=<dir with our binaries> deploy/module/stand.sh <step>...
+# CORE_ARGS adds flags to the core (e.g. --authentication-config for the
+# GitHub OIDC tokens of docs/github-oidc.md).
 # Steps: fetch pki core module regfile install node addons remove status
 #
 # Several hosts: run everything but `node` on the control-plane host, then
@@ -197,7 +199,7 @@ core() {
     --requestheader-username-headers X-Remote-User --requestheader-group-headers X-Remote-Group \
     --requestheader-extra-headers-prefix X-Remote-Extra- \
     --service-account-max-token-expiration=8760h \
-    --service-account-issuer $ISSUER
+    --service-account-issuer $ISSUER ${CORE_ARGS:-}
   for _ in $(seq 1 60); do [ -f $S/core/admin.kubeconfig ] && break; sleep 1; done
   sed "s#https://127.0.0.1:[0-9]*#https://$IP:6443#" $S/core/admin.kubeconfig > $S/admin.kubeconfig
   for _ in $(seq 1 120); do kubectl get --raw /readyz >/dev/null 2>&1 && break; sleep 1; done

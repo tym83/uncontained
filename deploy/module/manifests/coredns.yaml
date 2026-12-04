@@ -59,6 +59,7 @@ spec:
     spec:
       serviceAccountName: coredns
       dnsPolicy: Default
+      nodeSelector: {kubernetes.io/os: linux}
       priorityClassName: system-cluster-critical
       containers:
       - name: coredns
