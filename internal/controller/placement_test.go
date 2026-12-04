@@ -105,3 +105,29 @@ func TestPlatformsContainerIsolation(t *testing.T) {
 		t.Fatalf("vm run: %+v", r.Spec)
 	}
 }
+
+func TestImageWasmVariant(t *testing.T) {
+	p := &api.Program{Spec: api.ProgramSpec{
+		Image:     "ghcr.io/x/y:1",
+		Platforms: []string{"linux/amd64", "wasip1/wasm"},
+		Variants:  []api.Variant{{OS: "wasip1", Args: []string{"-once"}}, {Args: []string{"-listen", ":9000"}}},
+	}}
+	nb := machine("a-nb", "netbsd", true, "wasm", "container:netbsd/amd64;isolation=process")
+	p9 := machine("b-p9", "plan9", true, "wasm", "exec")
+	lin := machine("c-lin", "linux", true, "wasm", "container:linux/amd64;isolation=chroot")
+	if !eligible(p, nb) {
+		t.Fatal("netbsd runs the wasm variant with its image driver")
+	}
+	if eligible(p, p9) {
+		t.Fatal("a machine without the image driver cannot run an image's wasm variant")
+	}
+	r := &api.Run{}
+	resolve(p, r, nb)
+	if r.Spec.Platform != "wasip1/wasm;wasm" || r.Spec.Image == "" || len(r.Spec.Args) != 1 || r.Spec.Args[0] != "-once" {
+		t.Fatalf("netbsd run: %+v", r.Spec)
+	}
+	resolve(p, r, lin)
+	if r.Spec.Platform != "linux/amd64;isolation=chroot" || r.Spec.Args[0] != "-listen" {
+		t.Fatalf("linux run: %+v", r.Spec)
+	}
+}

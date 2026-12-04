@@ -368,6 +368,7 @@ func (c *Controller) place(ctx context.Context, p *api.Program, r *api.Run, m *a
 		"program": r.Spec.Program, "machineName": r.Spec.MachineName, "os": r.Spec.OS,
 		"command": nullable(r.Spec.Command), "args": nullable(r.Spec.Args), "env": nullable(r.Spec.Env),
 		"wasm": nullable(r.Spec.Wasm), "app": nullable(r.Spec.App), "state": nullable(r.Spec.State), "image": nullable(r.Spec.Image),
+		"platform":      nullable(r.Spec.Platform),
 		"restartPolicy": r.Spec.RestartPolicy,
 	}
 	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": r.Labels}, "spec": spec})

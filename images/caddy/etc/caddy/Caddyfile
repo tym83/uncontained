@@ -1,0 +1,9 @@
+{
+	admin off
+	auto_https off
+}
+
+:{$PORT:8080} {
+	respond "caddy {system.os}/{system.arch} on {system.hostname} machine={env.UNC_MACHINE} isolation={env.UNC_ISOLATION}
+"
+}

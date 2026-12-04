@@ -152,6 +152,9 @@ const (
 	// AdapterProfileDir: the app's profile directory, packed and shipped
 	// through object storage.
 	AdapterProfileDir = "profile-dir"
+	// AdapterVolume: the directory an image's process sees as $UNC_STATE,
+	// packed as a gzipped tar (at most 64 KiB compressed).
+	AdapterVolume = "volume"
 )
 
 type StateSpec struct {

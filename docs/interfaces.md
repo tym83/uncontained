@@ -170,3 +170,29 @@ ProxyClientCert, ProxyClientKey}` (the last two are
 block. `pkg/delegation` uses both: it is imported by
 `cmd/uncontained-apiserver` and does nothing until a `ResourceDelegation`
 object exists (docs/resource-delegation.md).
+
+## Multi-OS images
+
+An image for uncontained is an ordinary OCI index whose entries are native
+builds for each OS (`tools/cmd/unc image assemble` builds them from
+`images/`). Whoever runs a variant natively (the agent, `unc image run`)
+follows these rules:
+
+- Absolute paths in `Entrypoint`, `Cmd` and `WorkingDir` are relative to
+  the unpacked rootfs; on Windows `C:\` means the rootfs.
+- `${UNC_ROOTFS}` in `Env` and arguments is replaced by the rootfs path on
+  the host; inside a chroot, jail or zone it is empty.
+- Arguments given at run time (`spec.args` of a Program variant, or
+  `unc image run REF -- ARGS`) are appended to `Entrypoint` and `Cmd`.
+- `$UNC_STATE` is the Run's volume when the Program has
+  `state: {adapter: volume}`: a directory packed into the Run's checkpoint
+  and restored on the next machine (at most 64 KiB compressed).
+- `WorkingDir` is `/` (the rootfs), so relative paths in arguments work the
+  same natively and in a container.
+- The first N layers, where N is the config label
+  `dev.uncontained.base-layers`, come from the Windows base image
+  (nanoserver); a native runner may skip them.
+- `wasip1/wasm` variants expect the rootfs pre-opened as `/`; a server
+  variant listens on a pre-opened socket passed as `UNC_LISTEN_FD`.
+- The agent sets `UNC_MACHINE`, `UNC_ISOLATION` and `UNC_RUN` for the
+  process.
