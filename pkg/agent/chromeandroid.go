@@ -199,7 +199,7 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 	if err := helperErr(); err != nil {
 		fmt.Fprintf(s.out, "no checkpoints from this phone: %v\n", err)
 	}
-	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS, out: s.out, opened: pages}, nil
+	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS, out: s.out, opened: pages, started: time.Now()}, nil
 }
 
 // androidChrome stands for the user's Chrome: the agent does not own its
@@ -215,7 +215,8 @@ type androidChrome struct {
 	lastErr string
 	leaving bool
 	stopped bool
-	opened  []string // pages this Run opened, closed if it leaves before a checkpoint
+	opened  []string // pages this Run opened, closed too when it leaves
+	started time.Time
 }
 
 // Leaving marks that the tabs move away: Stop closes them after saving.
@@ -261,20 +262,39 @@ func (p *androidChrome) Checkpoint() ([]byte, error) {
 // when the Run moves away, the tabs it saved are closed here, so that they
 // are not left behind on the phone.
 func (p *androidChrome) Stop() {
+	p.mu.Lock()
+	leaving := p.leaving
+	p.mu.Unlock()
+	if leaving {
+		// Pages opened by intent a moment ago may not be listed yet.
+		if d := 5*time.Second - time.Since(p.started); d > 0 {
+			time.Sleep(d)
+		}
+	}
 	_, _ = p.Checkpoint()
 	p.mu.Lock()
 	p.stopped = true
-	leaving, last := p.leaving, p.last
-	if last == nil && len(p.opened) > 0 {
-		// Leaving before the first checkpoint: close what this Run opened.
-		st := chromeState{}
-		for _, u := range p.opened {
-			st.Tabs = append(st.Tabs, chromeTab{URL: u})
-		}
-		last, _ = json.Marshal(st)
+	saved := p.last
+	// Close what was saved and what this Run opened itself, which a
+	// checkpoint taken while Chrome was still loading may miss.
+	var st chromeState
+	if saved != nil {
+		_ = json.Unmarshal(saved, &st)
 	}
+	have := map[string]int{}
+	for _, t := range st.Tabs {
+		have[t.URL]++
+	}
+	for _, u := range p.opened {
+		if have[u] > 0 {
+			have[u]--
+			continue
+		}
+		st.Tabs = append(st.Tabs, chromeTab{URL: u})
+	}
+	last, _ := json.Marshal(st)
 	p.mu.Unlock()
-	if leaving && last != nil {
+	if leaving && len(st.Tabs) > 0 {
 		if n, err := closeTabs(devtoolsClient(), "http://127.0.0.1", last); err != nil {
 			fmt.Fprintf(p.out, "cannot close the moved tabs: %v\n", err)
 		} else {
