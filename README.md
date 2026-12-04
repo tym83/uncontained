@@ -95,6 +95,7 @@ text next to it in [docs/casts](docs/casts).
 | [08-cross](docs/casts/08-cross.gif) | the agent builds for 12 targets; where the apiserver build stops |
 | [09-chrome](docs/casts/09-chrome.gif) | Chrome with its tabs moves from macOS to Windows |
 | [10-image](docs/casts/10-image.gif) | one OCI image, five native variants, each machine runs its own |
+| [10b-chrome-android](docs/casts/10b-chrome-android.gif) | Chrome's tabs move from Linux to Chrome on Android and back, read through Wireless debugging |
 
 More: [Android](docs/android.md), [GitHub runners without secrets](docs/github-oidc.md),
 [agent overhead](docs/overhead.md), [cross-compiling](docs/cross-compile.md),

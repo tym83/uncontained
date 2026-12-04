@@ -1,0 +1,59 @@
+# the app on the phone is paired with Wireless debugging: the agent reads Chrome's tabs through adbd
+$ kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,CAPABILITIES:.status.capabilities
+NAME             OS        CAPABILITIES
+pixel-emulator   android   [container:android/amd64;isolation=process app:google-chrome@113 wasm exec]
+runner           linux     [container:linux/amd64;isolation=process wasm exec app:google-chrome@158]
+$ kubectl apply -f /tmp/tmp.oDh4fQzI17/chrome.yaml
+program.uncontained.dev/chrome created
+$ first; sleep 15; kubectl get run chrome-0 -o wide
+NAME       PROGRAM   MACHINE   OS      PHASE     PLATFORM   PID     EXIT   RESTARTS   CHECKPOINT   AGE
+chrome-0   chrome    runner    linux   Running              18961                     1            24s
+# open one more tab in the runner's Chrome
+$ curl -s -X PUT 'http://127.0.0.1:35239/json/new?https://github.com/tym83/uncontained' | grep -m1 '"url"'
+   "url": "https://github.com/tym83/uncontained",
+$ sleep 12; tabs
+saved on runner (linux)
+   https://github.com/tym83/uncontained
+   https://cozystack.io/
+   https://kubernetes.io/docs/concepts/architecture/
+$ kubectl uncontained move chrome-0 --to pixel-emulator
+run/chrome-0 moving to pixel-emulator
+$ on pixel-emulator; sleep 25; kubectl get run chrome-0 -o wide
+NAME       PROGRAM   MACHINE          OS        PHASE     PLATFORM   PID   EXIT   RESTARTS   CHECKPOINT   AGE
+chrome-0   chrome    pixel-emulator   android   Running                                      5            77s
+$ kubectl uncontained output chrome-0
+restoring 3 tabs saved on runner (linux)
+opened https://github.com/tym83/uncontained
+opened https://cozystack.io/
+opened https://kubernetes.io/docs/concepts/architecture/
+$ tabs
+saved on pixel-emulator (android)
+   https://kubernetes.io/docs/concepts/architecture/
+   https://cozystack.io/
+   https://github.com/tym83/uncontained
+# open a tab on the phone by hand, then move Chrome back
+$ adb shell am start -a android.intent.action.VIEW -d https://go.dev/ --ez create_new_tab true com.android.chrome >/dev/null
+$ sleep 15; tabs
+saved on pixel-emulator (android)
+   https://go.dev/
+   https://kubernetes.io/docs/concepts/architecture/
+   https://cozystack.io/
+   https://github.com/tym83/uncontained
+$ kubectl uncontained move chrome-0 --to runner
+run/chrome-0 moving to runner
+$ on runner; sleep 15; kubectl uncontained output chrome-0 | grep -E 'restoring|opened'
+opened https://go.dev/
+opened https://kubernetes.io/docs/concepts/architecture/
+opened https://cozystack.io/
+opened https://github.com/tym83/uncontained
+$ curl -s http://127.0.0.1:$(head -1 /tmp/tmp.oDh4fQzI17/runner/apps/chrome/chrome/DevToolsActivePort)/json/list | python3 -c 'import json,sys; [print(t["url"]) for t in json.load(sys.stdin) if t["type"]=="page"]'
+https://github.com/tym83/uncontained
+https://cozystack.io/
+https://kubernetes.io/docs/concepts/architecture/
+https://go.dev/
+chrome://newtab/
+$ kubectl get run chrome-0 -o jsonpath='{range .status.history[*]}{.since}  {.os}/{.machine}  ({.reason}){"\n"}{end}'
+2026-12-04T11:04:01Z  android/pixel-emulator  (placed)
+2026-12-04T11:04:07Z  linux/runner  (moved from pixel-emulator)
+2026-12-04T11:04:50Z  android/pixel-emulator  (moved from runner)
+2026-12-04T11:05:44Z  linux/runner  (moved from pixel-emulator)
