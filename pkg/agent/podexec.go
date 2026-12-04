@@ -192,7 +192,7 @@ func (a *Agent) serveExec(ctx context.Context, req tunnel.Request, st io.ReadWri
 	// terminal open: then it is cut off), then the exit code.
 	select {
 	case <-outDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(4 * time.Second):
 	}
 	if term != nil {
 		_ = term.Close()

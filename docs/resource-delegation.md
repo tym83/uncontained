@@ -456,9 +456,80 @@ self-signed, because the stand's kube-apiserver does not verify kubelet
 certificates. `GET /containerLogs/{namespace}/{pod}/{container}` answers
 `kubectl logs` from the Run's `status.output` (the agent keeps the last
 lines of a Run there), with `tailLines`, `limitBytes` and `follow`, which
-polls the Run every second. `exec`, `attach` and `port-forward` answer
-501: the agent's `exec` capability means it can start processes, but there
-is no channel from the API to a running process's standard streams.
+polls the Run every second. `exec`, `attach` and `port-forward` go to
+the machine through the agent's tunnel, described next.
+
+### Exec, attach and port-forward
+
+`kubectl exec`, `attach` and `port-forward` need a channel from the API to
+a process on the machine, and the machines are not reachable: the
+runners and many real machines sit behind NAT, and an agent must not
+open an inbound port. So the agent opens the channel itself, over the
+connection it already has: one WebSocket to the core,
+
+```
+GET /apis/tunnel.uncontained.dev/v1alpha1/machines/<name>/proxy
+```
+
+with the bearer token it already uses. `tunnel.uncontained.dev` is an
+APIService that `unc-node-provider` registers for itself
+(`--tunnel-service`, `uncontained-system/unc-node-provider` on port 10261
+by default, with its serving certificate as the CA bundle); the core's
+aggregator authenticates the agent, checks RBAC (the shared
+`uncontained:agent` role grants `get` on `machines/proxy`) and hands the
+upgraded connection to the provider with the agent's identity in the
+front-proxy headers, as it does for any aggregated API. The provider
+accepts only connections that present the core's front-proxy client
+certificate (`--requestheader-client-ca-file`), and admits a machine's
+tunnel only from an identity that may update that Machine's status, which
+it asks the core with a SubjectAccessReview: the machine's own
+ServiceAccount, or the user bound to the machine at join (the runners'
+OIDC identity). The subresource is called `proxy`, like `nodes/proxy`,
+because the API server treats proxy subresources as long-running: no
+request timeout and no priority-and-fairness seat held for hours.
+
+Inside the WebSocket runs a yamux session in which the provider opens
+streams and the agent accepts them; yamux keepalives every 20 seconds keep
+the session alive through proxies that close idle WebSockets (a Cloudflare
+tunnel does after 100 seconds). Other options were weighed: HTTP/2 streams
+from the agent would need an HTTP/2 server on the agent's side of a
+connection it dialled, and gRPC or SSH add a protocol and a dependency for
+the same multiplexing; a WebSocket passes every proxy on the way (the
+aggregator, Cloudflare), and yamux is small and has no dependencies. Each
+stream starts with a JSON line (operation, the Run, the command, whether
+there is a terminal and stdin), then exec and attach exchange small frames
+(stdin, stdout, stderr, end of stdin, terminal size, exit code), while a
+forwarded connection carries raw bytes once the agent has connected.
+
+The provider serves the kubelet's `/exec`, `/attach` and `/portForward`
+with the handlers the kubelet uses (`k8s.io/cri-streaming`), so SPDY and
+WebSocket clients both work, and bridges each request to a stream of the
+pod's machine. Only the module's kube-apiserver may call them: a client
+certificate from `--client-ca-file` with the common name
+`kube-apiserver-kubelet-client` (`--stream-clients`).
+
+On the machine, exec runs inside the Pod's isolation, next to the main
+process:
+
+| isolation | how a command enters it |
+|---|---|
+| `jail` (FreeBSD) | `jexec <jail>`: the image driver names the jail after the Run |
+| `chroot` (Linux, illumos) | the same chroot as the main process (`SysProcAttr.Chroot`), with its working directory |
+| `process` | a process in the Run's directory; a path of the image (`/unc-hello`) is taken from the Run's filesystem, any other name from the host's `PATH` |
+
+Every command gets the environment the main process got. With `-t` it runs
+on a pseudo-terminal: a pty on Unix (`github.com/creack/pty`, session
+leader with the pty as its controlling terminal) and a pseudo console on
+Windows (ConPTY through `golang.org/x/sys/windows`), with `TERM=xterm` and
+terminal resizes. Without `-t`, stdout and stderr stay separate. The exit
+code comes back as the kubelet reports it, so `kubectl exec` ends with
+`command terminated with exit code N`; a broken connection kills the
+command. Attach follows the output of the main process from the moment it
+attaches; the Runs' processes are started without stdin and without a
+terminal, so attach carries output only. Port forwarding dials the port on
+the machine's loopback address: the Pods of these Nodes share the
+machine's network (a jail inherits its addresses), so the Pod's port is
+the machine's.
 
 ### Isolation on each system
 

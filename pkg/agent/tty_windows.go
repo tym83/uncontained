@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -106,19 +108,37 @@ type winTTY struct {
 	hpc     windows.Handle
 	in, out *os.File
 	once    sync.Once
+	last    atomic.Int64 // time of the last output, UnixNano
 }
 
-func (t *winTTY) Read(p []byte) (int, error)  { return t.out.Read(p) }
+func (t *winTTY) Read(p []byte) (int, error) {
+	n, err := t.out.Read(p)
+	if n > 0 {
+		t.last.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
 func (t *winTTY) Write(p []byte) (int, error) { return t.in.Write(p) }
 
 func (t *winTTY) Resize(width, height uint16) error {
 	return windows.ResizePseudoConsole(t.hpc, windows.Coord{X: int16(width), Y: int16(height)})
 }
 
-// Exited closes the pseudo console: the console host draws the last frame
-// and closes the output pipe.
+// Exited closes the pseudo console, which ends the output pipe. The
+// console host renders the program's last output after the program has
+// exited, and closing the console earlier drops it: first wait until the
+// output has been quiet for a moment (at most three seconds).
 func (t *winTTY) Exited() {
-	t.once.Do(func() { windows.ClosePseudoConsole(t.hpc) })
+	t.once.Do(func() {
+		t.last.Store(time.Now().UnixNano())
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if time.Since(time.Unix(0, t.last.Load())) > 300*time.Millisecond {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		windows.ClosePseudoConsole(t.hpc)
+	})
 }
 
 func (t *winTTY) Close() error {
