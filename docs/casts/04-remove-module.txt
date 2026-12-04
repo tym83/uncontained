@@ -1,18 +1,18 @@
 
 # Machines and Programs of the core: a process on this host, not a container
 $ kubectl get machines
-NAME            OS      ARCH    READY   RTT-MS   AGE
-runnervmdxvd2   linux   amd64   True    2        2m46s
+NAME             OS      ARCH    READY   RTT-MS   AGE
+ip-10-0-142-53   linux   amd64   True    2        2m41s
 $ kubectl get programs,runs -A
 NAMESPACE   NAME                             REPLICAS   RUNS   RUNNING   FINISHED   AGE
-default     program.uncontained.dev/ticker              1      1                    2m46s
+default     program.uncontained.dev/ticker              1      1                    2m36s
 
-NAMESPACE   NAME                                       PROGRAM   MACHINE         OS      PHASE     AGE
-default     run.uncontained.dev/ticker-runnervmdxvd2   ticker    runnervmdxvd2   linux   Running   2m46s
-$ kubectl uncontained output ticker-runnervmdxvd2 2>/dev/null | tail -3 || kubectl get run ticker-runnervmdxvd2 -o jsonpath='{.status.output}'
-tick 32 on Linux runnervmdxvd2 22:25:45
-tick 33 on Linux runnervmdxvd2 22:25:50
-tick 34 on Linux runnervmdxvd2 22:25:55
+NAMESPACE   NAME                                        PROGRAM   MACHINE          OS      PHASE     AGE
+default     run.uncontained.dev/ticker-ip-10-0-142-53   ticker    ip-10-0-142-53   linux   Running   2m36s
+$ kubectl uncontained output ticker-ip-10-0-142-53 2>/dev/null | tail -3 || kubectl get run ticker-ip-10-0-142-53 -o jsonpath='{.status.output}'
+tick 30 on Linux ip-10-0-142-53 01:49:38
+tick 31 on Linux ip-10-0-142-53 01:49:43
+tick 32 on Linux ip-10-0-142-53 01:49:48
 
 # Remove the container module
 $ ./stand.sh remove 2>&1 | grep -v '^$'
@@ -30,6 +30,7 @@ apiservice.apiregistration.k8s.io "v1.node.k8s.io" deleted
 apiservice.apiregistration.k8s.io "v1.discovery.k8s.io" deleted
 apiservice.apiregistration.k8s.io "v1.resource.k8s.io" deleted
 apiservice.apiregistration.k8s.io "v1.storagemigration.k8s.io" deleted
+resourcedelegation.uncontained.dev "containers-certificates-k8s-io-v1" deleted
 $ kubectl api-resources --api-group=''
 NAME              SHORTNAMES   APIVERSION   NAMESPACED   KIND
 configmaps        cm           v1           true         ConfigMap
@@ -42,31 +43,30 @@ $ kubectl get pods 2>&1 | head -3
 error: the server doesn't have a resource type "pods"
 $ kubectl get apiservices
 NAME                              SERVICE   AVAILABLE   AGE
-v1.                               Local     True        4m14s
-v1.admissionregistration.k8s.io   Local     True        4m14s
-v1.apiextensions.k8s.io           Local     True        4m14s
-v1.authentication.k8s.io          Local     True        4m14s
-v1.authorization.k8s.io           Local     True        4m14s
-v1.certificates.k8s.io            Local     True        4m14s
-v1.coordination.k8s.io            Local     True        4m14s
-v1.events.k8s.io                  Local     True        4m14s
-v1.flowcontrol.apiserver.k8s.io   Local     True        4m14s
-v1.rbac.authorization.k8s.io      Local     True        4m14s
-v1alpha1.uncontained.dev          Local     True        4m14s
+v1.                               Local     True        4m9s
+v1.admissionregistration.k8s.io   Local     True        4m9s
+v1.apiextensions.k8s.io           Local     True        4m9s
+v1.authentication.k8s.io          Local     True        4m9s
+v1.authorization.k8s.io           Local     True        4m9s
+v1.certificates.k8s.io            Local     True        4m9s
+v1.coordination.k8s.io            Local     True        4m9s
+v1.events.k8s.io                  Local     True        4m9s
+v1.flowcontrol.apiserver.k8s.io   Local     True        4m9s
+v1.rbac.authorization.k8s.io      Local     True        4m9s
+v1alpha1.uncontained.dev          Local     True        4m9s
 $ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
 unc-agent.service running
 unc-core.service running
-unc-mod-scheduler.service failed
 $ procs
     PID   RSS COMMAND
-   3417 573968 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.1.0.26 --advertis
-   3595 15108 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVV2pjcERNTHBX
+  29645 587540 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.0.142.53 --advert
+  29824 15692 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVVUxyRTg1eUVL
 
 # The core and its Programs keep running
 $ kubectl get runs -A
-NAMESPACE   NAME                   PROGRAM   MACHINE         OS      PHASE     AGE
-default     ticker-runnervmdxvd2   ticker    runnervmdxvd2   linux   Running   4m6s
-$ kubectl uncontained output ticker-runnervmdxvd2 2>/dev/null | tail -3 || kubectl get run ticker-runnervmdxvd2 -o jsonpath='{.status.output}'
-tick 48 on Linux runnervmdxvd2 22:27:05
-tick 49 on Linux runnervmdxvd2 22:27:10
-tick 50 on Linux runnervmdxvd2 22:27:15
+NAMESPACE   NAME                    PROGRAM   MACHINE          OS      PHASE     AGE
+default     ticker-ip-10-0-142-53   ticker    ip-10-0-142-53   linux   Running   3m56s
+$ kubectl uncontained output ticker-ip-10-0-142-53 2>/dev/null | tail -3 || kubectl get run ticker-ip-10-0-142-53 -o jsonpath='{.status.output}'
+tick 46 on Linux ip-10-0-142-53 01:50:58
+tick 47 on Linux ip-10-0-142-53 01:51:03
+tick 48 on Linux ip-10-0-142-53 01:51:08

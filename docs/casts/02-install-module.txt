@@ -21,9 +21,11 @@ apiservice.apiregistration.k8s.io/v1.node.k8s.io created
 apiservice.apiregistration.k8s.io/v1.discovery.k8s.io created
 apiservice.apiregistration.k8s.io/v1.resource.k8s.io created
 apiservice.apiregistration.k8s.io/v1.storagemigration.k8s.io created
+resourcedelegation.uncontained.dev/containers-certificates-k8s-io-v1 created
 $ kubectl get resourcedelegations
-NAME         SERVICE       RESOURCES                                                                                                                                                                   AVAILABLE   AGE
-containers   unc-mod-api   ["pods","nodes","services","endpoints","persistentvolumes","persistentvolumeclaims","replicationcontrollers","podtemplates","limitranges","componentstatuses","bindings"]   True        14s
+NAME                                SERVICE       RESOURCES                                                                                                                                                                   AVAILABLE   AGE
+containers                          unc-mod-api   ["pods","nodes","services","endpoints","persistentvolumes","persistentvolumeclaims","replicationcontrollers","podtemplates","limitranges","componentstatuses","bindings"]   True        13s
+containers-certificates-k8s-io-v1   unc-mod-api   ["podcertificaterequests"]                                                                                                                                                  True        13s
 $ kubectl get apiservices | grep -v Local
 NAME                              SERVICE                   AVAILABLE   AGE
 v1.apps                           kube-system/unc-mod-api   True        14s
@@ -58,7 +60,7 @@ secrets                               v1           true         Secret
 serviceaccounts          sa           v1           true         ServiceAccount
 services                 svc          v1           true         Service
 $ kubectl api-resources | wc -l
-75
+76
 $ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
 unc-agent.service running
 unc-core.service running
@@ -71,10 +73,10 @@ unc-mod-scheduler.service running
 # processes
 $ procs
     PID   RSS COMMAND
-   3417 443868 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.1.0.26 --advertis
-   3595 12104 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVV2pjcERNTHBX
-   3715 40312 /opt/unc/bin/etcd --name unc-mod --data-dir /opt/unc/mod-etcd --listen-client-urls http://127.0.0.1:2389 --advertise-client-urls http://
-   3731 283596 /opt/unc/bin/kube-apiserver --bind-address 127.0.0.2 --secure-port 6443 --advertise-address 10.1.0.26 --etcd-servers http://127.0.0.1:2
-   3751 30584 /opt/unc/ours/unc-module-mirror -core-kubeconfig /opt/unc/pki/mirror-core.kubeconfig -module-kubeconfig /opt/unc/pki/mod-admin.kubeconfi
-   3763 96520 /opt/unc/bin/kube-controller-manager --kubeconfig /opt/unc/pki/kcm.kubeconfig --authentication-kubeconfig /opt/unc/pki/kcm.kubeconfig --
-   3772 55112 /opt/unc/bin/kube-scheduler --kubeconfig /opt/unc/pki/scheduler.kubeconfig --authentication-kubeconfig /opt/unc/pki/scheduler.kubeconfig
+  29645 441956 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.0.142.53 --advert
+  29824 13404 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVVUxyRTg1eUVL
+  29953 40292 /opt/unc/bin/etcd --name unc-mod --data-dir /opt/unc/mod-etcd --listen-client-urls http://127.0.0.1:2389 --advertise-client-urls http://
+  29969 285752 /opt/unc/bin/kube-apiserver --bind-address 127.0.0.2 --secure-port 6443 --advertise-address 10.0.142.53 --etcd-servers http://127.0.0.1
+  29989 31204 /opt/unc/ours/unc-module-mirror -core-kubeconfig /opt/unc/pki/mirror-core.kubeconfig -module-kubeconfig /opt/unc/pki/mod-admin.kubeconfi
+  30001 97672 /opt/unc/bin/kube-controller-manager --kubeconfig /opt/unc/pki/kcm.kubeconfig --authentication-kubeconfig /opt/unc/pki/kcm.kubeconfig --
+  30012 54756 /opt/unc/bin/kube-scheduler --kubeconfig /opt/unc/pki/scheduler.kubeconfig --authentication-kubeconfig /opt/unc/pki/scheduler.kubeconfig

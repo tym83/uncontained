@@ -43,17 +43,17 @@ resourcedelegations                 rd           uncontained.dev/v1alpha1       
 runs                                             uncontained.dev/v1alpha1          true         Run
 $ kubectl get apiservices
 NAME                              SERVICE   AVAILABLE   AGE
-v1.                               Local     True        38s
-v1.admissionregistration.k8s.io   Local     True        38s
-v1.apiextensions.k8s.io           Local     True        38s
-v1.authentication.k8s.io          Local     True        38s
-v1.authorization.k8s.io           Local     True        38s
-v1.certificates.k8s.io            Local     True        38s
-v1.coordination.k8s.io            Local     True        38s
-v1.events.k8s.io                  Local     True        38s
-v1.flowcontrol.apiserver.k8s.io   Local     True        38s
-v1.rbac.authorization.k8s.io      Local     True        38s
-v1alpha1.uncontained.dev          Local     True        38s
+v1.                               Local     True        43s
+v1.admissionregistration.k8s.io   Local     True        43s
+v1.apiextensions.k8s.io           Local     True        43s
+v1.authentication.k8s.io          Local     True        43s
+v1.authorization.k8s.io           Local     True        43s
+v1.certificates.k8s.io            Local     True        43s
+v1.coordination.k8s.io            Local     True        43s
+v1.events.k8s.io                  Local     True        43s
+v1.flowcontrol.apiserver.k8s.io   Local     True        43s
+v1.rbac.authorization.k8s.io      Local     True        43s
+v1alpha1.uncontained.dev          Local     True        43s
 $ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
 unc-agent.service running
 unc-core.service running
@@ -61,5 +61,5 @@ unc-core.service running
 # processes
 $ procs
     PID   RSS COMMAND
-   3417 214536 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.1.0.26 --advertis
-   3595 11732 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVV2pjcERNTHBX
+  29645 216228 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.0.142.53 --advert
+  29824 12792 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVVUxyRTg1eUVL
