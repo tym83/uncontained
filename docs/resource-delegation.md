@@ -736,6 +736,12 @@ with chroot it is the machine's:
 | illumos | provider, zone | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (zone) |
 | illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (chroot) |
 
+With exec on the provider the same stand runs the four stream checks as
+well. On Linux and on illumos with zones all seventeen checks pass: in the
+zone, `exec` returns the exit code 3, `exec-tty` reports a terminal on
+stdin and stdout, `port-fwd` reaches the zone's own address, and `attach`
+shows the request from the global zone.
+
 ### Casts
 
 - **Two modules** (`15-two-modules`): the ResourceDelegation and the units,

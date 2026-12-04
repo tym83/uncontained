@@ -407,6 +407,12 @@ ConfigMap, Secret и downward API (имя пода и метки) подключ
 | illumos | поставщик, зона | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (zone) |
 | illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (chroot) |
 
+Когда в поставщике появился exec, на том же стенде прошли и четыре
+проверки потоков. На Linux и на illumos с зонами проходят все семнадцать
+проверок: в зоне `exec` возвращает код выхода 3, `exec-tty` сообщает о
+терминале на stdin и stdout, `port-fwd` доходит до собственного адреса
+зоны, а `attach` показывает запрос из глобальной зоны.
+
 ### Записи терминала
 
 Запись `15-two-modules` показывает ResourceDelegation и юниты, машины на
