@@ -36,8 +36,12 @@ type Options struct {
 	// StatusFile, when set, receives a JSON summary after every heartbeat
 	// (the Android app's status screen reads it).
 	StatusFile string
-	// DisableExec turns the exec capability off (e.g. in a browser).
+	// DisableExec turns the exec capability off (e.g. in a browser), and
+	// with it `kubectl exec`.
 	DisableExec bool
+	// DisableTunnel keeps the agent from opening the reverse tunnel that
+	// carries exec, attach and port forwarding (pkg/tunnel).
+	DisableTunnel bool
 	// Resync lists the machine's Runs again this often, besides the watch:
 	// some proxies in front of the API (a tunnel, a mobile carrier) buffer
 	// a streamed watch response, so its events arrive late or not at all.
@@ -115,6 +119,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	a.o.Logf("machine %s registered: %s/%s %s, capabilities %v", a.o.Name, a.info.OS, a.info.Arch, a.info.OSVersion, a.Capabilities())
 	go a.heartbeatLoop(ctx)
 	go a.resyncLoop(ctx)
+	if !a.o.DisableTunnel {
+		go a.tunnelLoop(ctx)
+	}
 	a.watchRuns(ctx)
 	a.stopAll()
 	return ctx.Err()

@@ -20,6 +20,7 @@ import (
 
 	"github.com/tym83/uncontained/deploy"
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
+	"github.com/tym83/uncontained/pkg/tunnel"
 )
 
 // AgentClusterRole is bound to every machine's ServiceAccount; the
@@ -95,6 +96,10 @@ func Bootstrap(ctx context.Context, cfg *rest.Config) error {
 			{APIGroups: []string{api.Group}, Resources: []string{"runs/status"}, Verbs: []string{"get", "update", "patch"}},
 			{APIGroups: []string{api.Group}, Resources: []string{"machines"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{""}, Resources: []string{"configmaps"}, Verbs: []string{"get"}},
+			// The reverse tunnel for exec, attach and port forwarding
+			// (pkg/tunnel); the node provider admits a machine's tunnel
+			// only from the identity that may write its status.
+			{APIGroups: []string{tunnel.Group}, Resources: []string{"machines/proxy"}, Verbs: []string{"get"}},
 		},
 	}
 	if err := applyClusterRole(ctx, kc, role); err != nil {

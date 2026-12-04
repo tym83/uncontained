@@ -22,12 +22,21 @@
 #             capped-cpu and capped-memory)
 #   iso       the isolation the agent reports (UNC_ISOLATION), for the
 #             systems listed in ISO, e.g. ISO="illumos=zone freebsd=jail"
+#
+# With STREAMS=1 (the default), the kubelet streams as well (test/e2e
+# kubectl and node tests: exec, port-forward, attach), against a serving
+# Pod per OS:
+#   exec      kubectl exec without a terminal: output and the exit code (3)
+#   exec-tty  kubectl exec -it: the command runs on a terminal
+#   port-fwd  kubectl port-forward to the Pod's port 8080, then an HTTP GET
+#   attach    kubectl attach follows the output of the main process
 set -uo pipefail
 ISO=${ISO:-}
 NS=${NS:-pods-check}
 OSES=${OSES:-linux freebsd illumos}
 HELLO=${HELLO:-ghcr.io/tym83/unc-hello:sha-5505615}
 TIMEOUT=${TIMEOUT:-180s}
+STREAMS=${STREAMS:-1}
 declare -A R
 
 kubectl create ns $NS --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -86,6 +95,7 @@ for os in $OSES; do
   pod env-$os $os Never '["-env", "CHECK_"]'
   pod vol-$os $os Never '["-cat", "/etc/cfg/color", "/etc/sec/word", "/etc/podinfo/name", "/etc/podinfo/labels"]'
   pod lim-$os $os Never '["-env", "UNC_ISOLATION"]' '{limits: {cpu: 500m, memory: 512Mi}}'
+  [ "$STREAMS" = 1 ] && pod srv-$os $os Always '["-access-log"]'
 done
 for os in $OSES; do
   phase run-$os Succeeded; ok=$?
@@ -117,11 +127,29 @@ for os in $OSES; do
   fi
   kubectl -n $NS delete pod run-$os --wait=true --timeout=60s >/dev/null 2>&1 &&
     ! kubectl -n $NS get pod run-$os >/dev/null 2>&1; mark $os delete $?
+  [ "$STREAMS" = 1 ] || continue
+  kubectl -n $NS wait pod/srv-$os --for=condition=Ready --timeout=$TIMEOUT >/dev/null 2>&1
+  out=$(kubectl -n $NS exec srv-$os -- /unc-hello -exit 3 2>&1); rc=$?
+  [ $rc = 3 ] && grep -q "exiting with 3" <<<"$out"; mark $os exec $? "rc=$rc $(head -c 70 <<<"$out" | tr '\n' ' ')"
+  # kubectl asks for a terminal only when its own stdin is one: script(1).
+  out=$(script -qec "kubectl -n $NS exec -it srv-$os -- /unc-hello -tty" /dev/null 2>&1 | tr -d '\r' | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g')
+  grep -q "tty stdin=true stdout=true" <<<"$out"; mark $os exec-tty $? "$(grep -o 'tty .*' <<<"$out" | head -1 | cut -c1-70)"
+  pfi=$((${pfi:-0} + 1)); port=$((18080 + pfi))
+  att=$(mktemp)
+  kubectl -n $NS port-forward pod/srv-$os $port:8080 >/dev/null 2>&1 & pf=$!
+  kubectl -n $NS attach srv-$os >$att 2>&1 & at=$!
+  body=""
+  for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; body=$(curl -s -m 5 http://127.0.0.1:$port/) && [ -n "$body" ] && break; done
+  grep -q "unc-hello" <<<"$body"; mark $os port-fwd $? "$(head -1 <<<"$body" | cut -c1-70)"
+  sleep 3; kill $pf $at 2>/dev/null; wait $pf $at 2>/dev/null
+  grep -q "GET / from" $att; mark $os attach $? "$(grep -m1 'GET / from' $att | cut -c1-70)"
+  rm -f $att
 done
 
 echo
 checks="run fail logs env-cm env-sec env-dw expand vol-cm vol-sec vol-dw delete limits"
 [ -n "$ISO" ] && checks="$checks iso"
+[ "$STREAMS" = 1 ] && checks="$checks exec exec-tty port-fwd attach"
 printf '| OS |'; for c in $checks; do printf ' %s |' $c; done; echo
 printf '|---|'; for c in $checks; do printf '%s' '---|'; done; echo
 for os in $OSES; do

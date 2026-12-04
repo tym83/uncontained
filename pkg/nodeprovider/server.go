@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -31,25 +30,35 @@ type ServerOptions struct {
 	// ClientCAFile, when set, makes client certificates signed by it
 	// mandatory (the module's kube-apiserver has one from the core's CA).
 	ClientCAFile string
+	// StreamClients are the common names of client certificates allowed
+	// to exec, attach and forward ports; these need ClientCAFile.
+	StreamClients []string
+	// DNSNames go into the self-signed certificate.
+	DNSNames []string
+}
+
+// servingCert loads the serving certificate or makes a self-signed one,
+// once for both endpoints.
+func (p *Provider) servingCert(so ServerOptions) (tls.Certificate, error) {
+	p.certOnce.Do(func() {
+		if so.CertFile != "" {
+			p.cert, p.certErr = tls.LoadX509KeyPair(so.CertFile, so.KeyFile)
+			return
+		}
+		p.cert, p.certErr = selfSigned(p.o.NodeIP, so.DNSNames)
+	})
+	return p.cert, p.certErr
 }
 
 // Serve runs the kubelet API: container logs from the Runs' output,
-// /healthz, and 501 for exec, attach and port forwarding.
+// /healthz, and exec, attach and port forwarding through the machines'
+// tunnels.
 func (p *Provider) Serve(ctx context.Context, so ServerOptions) error {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
-	if so.CertFile != "" {
-		c, err := tls.LoadX509KeyPair(so.CertFile, so.KeyFile)
-		if err != nil {
-			return err
-		}
-		cfg.Certificates = []tls.Certificate{c}
-	} else {
-		c, err := selfSigned(p.o.NodeIP)
-		if err != nil {
-			return err
-		}
-		cfg.Certificates = []tls.Certificate{c}
+	cert, err := p.servingCert(so)
+	if err != nil {
+		return err
 	}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
 	if so.ClientCAFile != "" {
 		b, err := os.ReadFile(so.ClientCAFile)
 		if err != nil {
@@ -64,13 +73,19 @@ func (p *Provider) Serve(ctx context.Context, so ServerOptions) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /containerLogs/{ns}/{pod}/{container}", p.containerLogs)
-	notImpl := func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "unc-node-provider: "+strings.SplitN(strings.TrimPrefix(r.URL.Path, "/"), "/", 2)[0]+
-			" is not implemented: the uncontained agent has no channel for interactive streams", http.StatusNotImplemented)
+	streams := p.streamAuth(so)
+	for _, pat := range []string{"/exec/{ns}/{pod}/{container}", "/exec/{ns}/{pod}/{uid}/{container}"} {
+		mux.HandleFunc(pat, streams(p.serveExec))
 	}
-	for _, pfx := range []string{"/exec/", "/attach/", "/portForward/", "/run/"} {
-		mux.HandleFunc(pfx, notImpl)
+	for _, pat := range []string{"/attach/{ns}/{pod}/{container}", "/attach/{ns}/{pod}/{uid}/{container}"} {
+		mux.HandleFunc(pat, streams(p.serveAttach))
 	}
+	for _, pat := range []string{"/portForward/{ns}/{pod}", "/portForward/{ns}/{pod}/{uid}"} {
+		mux.HandleFunc(pat, streams(p.servePortForward))
+	}
+	mux.HandleFunc("/run/", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unc-node-provider: /run is not implemented, use /exec", http.StatusNotImplemented)
+	})
 	srv := &http.Server{
 		Addr:      net.JoinHostPort("", strconv.Itoa(p.o.Port)),
 		Handler:   mux,
@@ -83,14 +98,14 @@ func (p *Provider) Serve(ctx context.Context, so ServerOptions) error {
 		_ = srv.Shutdown(sctx)
 	}()
 	p.o.Logf("kubelet API on :%d", p.o.Port)
-	err := srv.ListenAndServeTLS("", "")
+	err = srv.ListenAndServeTLS("", "")
 	if err == http.ErrServerClosed {
 		return nil
 	}
 	return err
 }
 
-func selfSigned(ip string) (tls.Certificate, error) {
+func selfSigned(ip string, dnsNames []string) (tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return tls.Certificate{}, err
@@ -106,6 +121,7 @@ func selfSigned(ip string) (tls.Certificate, error) {
 	if a := net.ParseIP(ip); a != nil {
 		tmpl.IPAddresses = []net.IP{a}
 	}
+	tmpl.DNSNames = dnsNames
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		return tls.Certificate{}, err

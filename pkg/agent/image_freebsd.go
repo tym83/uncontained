@@ -20,7 +20,8 @@ func isolation() string {
 	return "process"
 }
 
-func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, hostname string) (func(), error) {
+func enterRootfs(cmd *exec.Cmd, iso *podIsolation, volume, wd, hostname string) (func(), error) {
+	rootfs := iso.Rootfs
 	var mounted []string
 	cleanup := func() {
 		for i := len(mounted) - 1; i >= 0; i-- {
@@ -64,7 +65,8 @@ func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, hostname string) (func(), er
 	}
 	// jail(8) has no working directory parameter: a command in a jail
 	// starts in its root. "command" takes the rest of the line.
-	args := []string{"/usr/sbin/jail", "-c", "path=" + rootfs, "host.hostname=" + hostname,
+	// The jail is named after the Run, so that jexec(8) finds it.
+	args := []string{"/usr/sbin/jail", "-c", "name=" + iso.Jail, "path=" + rootfs, "host.hostname=" + hostname,
 		"ip4=inherit", "ip6=inherit", "allow.raw_sockets", "command=" + cmd.Path}
 	if len(cmd.Args) > 1 {
 		args = append(args, cmd.Args[1:]...)

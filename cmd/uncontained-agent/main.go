@@ -45,6 +45,7 @@ func main() {
 		stateDir    = flag.String("state-dir", "", "directory for the wasm cache and run state")
 		statusFile  = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
 		noExec      = flag.Bool("disable-exec", false, "do not offer the exec capability")
+		noTunnel    = flag.Bool("disable-tunnel", false, "do not open the tunnel for kubectl exec, attach and port-forward")
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
 		regTokens   = flag.String("registry-token-file", "", `bearer tokens for registries, lines "<registry> <token>" or one token for all`)
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
@@ -106,7 +107,7 @@ func main() {
 	}
 	a := agent.New(c, agent.Options{
 		Name: *name, Labels: extra, Heartbeat: *heartbeat, LeaseDuration: *lease,
-		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, Resync: *resync,
+		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, DisableTunnel: *noTunnel, Resync: *resync,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
