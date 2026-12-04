@@ -1,0 +1,76 @@
+# One image index, a variant per OS
+$ kubectl get nodes -L kubernetes.io/os,uncontained.dev/isolation
+NAME                        STATUS   ROLES    AGE   VERSION                  OS        ISOLATION
+gh-macos                    Ready    <none>   24m   uncontained/e8ca2b5      darwin    process
+gh-windows                  Ready    <none>   34m   uncontained/e8ca2b5      windows   process
+m2-freebsd                  Ready    <none>   44m   uncontained/m2-e8ca2b5   freebsd   jail
+m2-netbsd                   Ready    <none>   44m   uncontained/m2-e8ca2b5   netbsd    process
+m2-omnios                   Ready    <none>   44m   uncontained/m2-e8ca2b5   illumos   chroot
+m2-openbsd                  Ready    <none>   44m   uncontained/m2-e8ca2b5   openbsd   process
+vm-instance-unc-mod-build   Ready    <none>   84m   v1.37.3                  linux     
+$ kubectl run hello-linux -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"linux"}}}'
+pod/hello-linux created
+$ kubectl run hello-freebsd -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"freebsd"}}}'
+pod/hello-freebsd created
+$ kubectl run hello-illumos -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"illumos"}}}'
+pod/hello-illumos created
+$ kubectl run hello-openbsd -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"openbsd"}}}'
+pod/hello-openbsd created
+$ kubectl run hello-netbsd -l app=hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"netbsd"}}}'
+pod/hello-netbsd created
+$ kubectl run hello-darwin  --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"darwin"}}}'
+pod/hello-darwin created
+$ kubectl run hello-windows  --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --overrides='{"spec":{"nodeSelector":{"kubernetes.io/os":"windows"}}}'
+pod/hello-windows created
+$ kubectl wait pod --all --for=condition=Ready --timeout=240s >/dev/null; kubectl get pods -o wide | cut -c1-100
+NAME            READY   STATUS    RESTARTS   AGE   IP             NODE                        NOMINA
+hello-darwin    1/1     Running   0          18s   192.168.64.6   gh-macos                    <none>
+hello-freebsd   1/1     Running   0          33s   10.244.1.79    m2-freebsd                  <none>
+hello-illumos   1/1     Running   0          29s   10.244.1.78    m2-omnios                   <none>
+hello-linux     1/1     Running   0          37s   10.120.0.14    vm-instance-unc-mod-build   <none>
+hello-netbsd    1/1     Running   0          21s   10.244.1.83    m2-netbsd                   <none>
+hello-openbsd   1/1     Running   0          25s   10.244.1.77    m2-openbsd                  <none>
+hello-windows   1/1     Running   0          14s   10.1.0.18      gh-windows                  <none>
+# Logs come from the Run's output through the provider's kubelet API
+$ kubectl logs hello-linux | tail -1
+2026/12/04 12:47:34 unc-hello e8ca2b5 serving on [::]:8080 (linux/amd64)
+$ kubectl logs hello-freebsd | tail -1
+2026/12/04 12:47:39 unc-hello e8ca2b5 serving on [::]:8080 (freebsd/amd64)
+$ kubectl logs hello-illumos | tail -1
+2026/12/04 12:47:40 unc-hello e8ca2b5 serving on [::]:8080 (illumos/amd64)
+$ kubectl logs hello-openbsd | tail -1
+2026/12/04 04:47:48 unc-hello e8ca2b5 serving on 0.0.0.0:8080 (openbsd/amd64)
+$ kubectl logs hello-netbsd | tail -1
+2026/12/04 12:47:50 unc-hello e8ca2b5 serving on [::]:8080 (netbsd/amd64)
+$ kubectl logs hello-darwin | tail -1
+2026/12/04 12:48:02 unc-hello e8ca2b5 serving on [::]:8080 (darwin/arm64)
+$ kubectl logs hello-windows | tail -1
+2026/12/04 12:48:09 unc-hello e8ca2b5 serving on [::]:8080 (windows/amd64)
+# A Service over the pods that the Linux host can reach
+$ kubectl expose pod hello-linux --name hello --selector app=hello --port 80 --target-port 8080
+service/hello exposed
+$ sleep 5; kubectl get endpointslices -l kubernetes.io/service-name=hello -o jsonpath='{range .items[*].endpoints[*]}{.addresses[0]} {.nodeName}{"\n"}{end}'
+10.244.1.78 m2-omnios
+10.120.0.14 vm-instance-unc-mod-build
+10.244.1.83 m2-netbsd
+10.244.1.79 m2-freebsd
+10.244.1.77 m2-openbsd
+$ for i in $(seq 1 20); do curl -s -m 3 $(kubectl get svc hello -o jsonpath={.spec.clusterIP}); done | sort | uniq -c
+      3 unc-hello e8ca2b5: freebsd/amd64 on hello-freebsd machine=m2-freebsd isolation=jail
+      4 unc-hello e8ca2b5: illumos/amd64 on vm-instance-unc-mod-omnios machine=m2-omnios isolation=chroot
+      4 unc-hello e8ca2b5: linux/amd64 on hello-linux
+      5 unc-hello e8ca2b5: netbsd/amd64 on vm-instance-unc-mod-netbsd machine=m2-netbsd isolation=process
+      4 unc-hello e8ca2b5: openbsd/amd64 on vm-instance-unc-mod-openbsd machine=m2-openbsd isolation=process
+# exec: the agents have no interactive channel yet
+$ kubectl exec hello-freebsd -- /unc-hello -once
+error: Internal error occurred: unable to upgrade connection: unc-node-provider: exec is not implemented: the uncontained agent has no channel for interactive streams
+$ kubectl delete svc hello; kubectl delete pod --all --wait=false
+service "hello" deleted from default namespace
+pod "hello-darwin" deleted from default namespace
+pod "hello-freebsd" deleted from default namespace
+pod "hello-illumos" deleted from default namespace
+pod "hello-linux" deleted from default namespace
+pod "hello-netbsd" deleted from default namespace
+pod "hello-openbsd" deleted from default namespace
+pod "hello-windows" deleted from default namespace
+

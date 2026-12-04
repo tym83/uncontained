@@ -1,0 +1,78 @@
+# The core delegates core/v1 to the stock module (kube-apiserver v1.37.3)
+$ kubectl get resourcedelegations
+NAME                                SERVICE       RESOURCES                                                                                                                                                                   AVAILABLE   AGE
+containers                          unc-mod-api   ["pods","nodes","services","endpoints","persistentvolumes","persistentvolumeclaims","replicationcontrollers","podtemplates","limitranges","componentstatuses","bindings"]   True        67m
+containers-certificates-k8s-io-v1   unc-mod-api   ["podcertificaterequests"]                                                                                                                                                  True        67m
+$ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
+unc-core.service running
+unc-m2-provider.service running
+unc-m2-tunnel.service running
+unc-mod-apiserver.service running
+unc-mod-containerd.service running
+unc-mod-etcd.service running
+unc-mod-kcm.service running
+unc-mod-kubelet.service running
+unc-mod-mirror.service running
+unc-mod-proxy.service running
+unc-mod-scheduler.service running
+# Machines of the core: agents on six operating systems
+$ kubectl get machines -o custom-columns=MACHINE:.metadata.name,OS:.status.os,VERSION:.status.osVersion,CONTAINER:.status.capabilities[0]
+MACHINE      OS        VERSION                                        CONTAINER
+gh-macos     darwin    macOS 26.7.2 (25G332)                          container:darwin/arm64;isolation=process
+gh-windows   windows   Microsoft Windows [Version 10.0.26100.33828]   container:windows/amd64;isolation=process
+m2-freebsd   freebsd   FreeBSD 15.0-RELEASE-p14                       container:freebsd/amd64;isolation=jail
+m2-netbsd    netbsd    NetBSD 10.1                                    container:netbsd/amd64;isolation=process
+m2-omnios    illumos   SunOS 5.11 omnios-r151060-513bc64de92          container:illumos/amd64;isolation=chroot
+m2-openbsd   openbsd   OpenBSD 8.0                                    container:openbsd/amd64;isolation=process
+# Nodes of the module: a kubelet on Linux, unc-node-provider for the rest
+$ kubectl get nodes -o 'custom-columns=NODE:.metadata.name,OS:.status.nodeInfo.operatingSystem,KUBELET:.status.nodeInfo.kubeletVersion,RUNTIME:.status.nodeInfo.containerRuntimeVersion,READY:.status.conditions[?(@.type=="Ready")].status'
+NODE                        OS        KUBELET                  RUNTIME                 READY
+gh-macos                    darwin    uncontained/e8ca2b5      uncontained://process   True
+gh-windows                  windows   uncontained/e8ca2b5      uncontained://process   True
+m2-freebsd                  freebsd   uncontained/m2-e8ca2b5   uncontained://jail      True
+m2-netbsd                   netbsd    uncontained/m2-e8ca2b5   uncontained://process   True
+m2-omnios                   illumos   uncontained/m2-e8ca2b5   uncontained://chroot    True
+m2-openbsd                  openbsd   uncontained/m2-e8ca2b5   uncontained://process   True
+vm-instance-unc-mod-build   linux     v1.37.3                  containerd://2.4.3      True
+$ kubectl -n kube-node-lease get leases
+NAME                        HOLDER                      AGE
+gh-macos                    gh-macos                    7m8s
+gh-windows                  gh-windows                  17m
+m2-freebsd                  m2-freebsd                  26m
+m2-netbsd                   m2-netbsd                   26m
+m2-omnios                   m2-omnios                   26m
+m2-openbsd                  m2-openbsd                  26m
+vm-instance-unc-mod-build   vm-instance-unc-mod-build   67m
+# One Deployment, the unchanged scheduler spreads it over both kinds
+$ kubectl create deployment hello --image=ghcr.io/tym83/unc-hello:sha-e8ca2b5 --replicas=$(kubectl get nodes --no-headers | wc -l)
+deployment.apps/hello created
+$ kubectl rollout status deployment/hello --timeout=180s
+Waiting for deployment "hello" rollout to finish: 1 of 7 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 2 of 7 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 3 of 7 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 5 of 7 updated replicas are available...
+Waiting for deployment "hello" rollout to finish: 6 of 7 updated replicas are available...
+deployment "hello" successfully rolled out
+$ kubectl get pods -l app=hello -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,IP:.status.podIP,PHASE:.status.phase
+POD                      NODE                        IP             PHASE
+hello-754674b46d-4vctt   gh-macos                    192.168.64.6   Running
+hello-754674b46d-6wnft   m2-omnios                   10.244.1.78    Running
+hello-754674b46d-8gnsw   m2-netbsd                   10.244.1.83    Running
+hello-754674b46d-nkwk8   vm-instance-unc-mod-build   10.120.0.11    Running
+hello-754674b46d-rn57t   gh-windows                  10.1.0.18      Running
+hello-754674b46d-wwfm6   m2-freebsd                  10.244.1.79    Running
+hello-754674b46d-xm7bq   m2-openbsd                  10.244.1.77    Running
+# Behind the uncontained Nodes: Runs of the core, owned by the Pods
+$ kubectl get runs -o custom-columns=RUN:.metadata.name,MACHINE:.spec.machineName,PLATFORM:.spec.platform,PHASE:.status.phase,OWNER:.metadata.ownerReferences[0].kind
+RUN                                MACHINE      PLATFORM                          PHASE     OWNER
+hello-754674b46d-4vctt-unc-hello   gh-macos     darwin/arm64;isolation=process    Running   Pod
+hello-754674b46d-6wnft-unc-hello   m2-omnios    illumos/amd64;isolation=chroot    Running   Pod
+hello-754674b46d-8gnsw-unc-hello   m2-netbsd    netbsd/amd64;isolation=process    Running   Pod
+hello-754674b46d-rn57t-unc-hello   gh-windows   windows/amd64;isolation=process   Running   Pod
+hello-754674b46d-wwfm6-unc-hello   m2-freebsd   freebsd/amd64;isolation=jail      Running   Pod
+hello-754674b46d-xm7bq-unc-hello   m2-openbsd   openbsd/amd64;isolation=process   Running   Pod
+$ kubectl delete deployment hello
+deployment.apps "hello" deleted from default namespace
+$ sleep 15; kubectl get pods,runs
+No resources found in default namespace.
+

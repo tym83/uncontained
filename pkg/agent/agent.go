@@ -185,6 +185,7 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 		"osVersion":       a.info.OSVersion,
 		"agentVersion":    Version,
 		"capabilities":    a.Capabilities(),
+		"addresses":       addresses(),
 		"lastHeartbeat":   now(),
 		"rttMilliseconds": rtt.Milliseconds(),
 		"conditions": append([]api.Condition{{

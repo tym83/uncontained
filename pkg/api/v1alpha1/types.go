@@ -15,6 +15,9 @@ const (
 	// Labels set on Runs by the controller.
 	LabelMachine = "uncontained.dev/machine"
 	LabelProgram = "uncontained.dev/program"
+	// LabelPodUID is set on Runs that the node provider creates for the
+	// containers of a Pod.
+	LabelPodUID = "uncontained.dev/pod-uid"
 
 	// SystemNamespace holds the machines' Leases and join ServiceAccounts.
 	SystemNamespace = "uncontained-system"
@@ -73,12 +76,15 @@ type MachineSpec struct {
 }
 
 type MachineStatus struct {
-	OS            string   `json:"os,omitempty"`
-	Arch          string   `json:"arch,omitempty"`
-	Hostname      string   `json:"hostname,omitempty"`
-	OSVersion     string   `json:"osVersion,omitempty"`
-	AgentVersion  string   `json:"agentVersion,omitempty"`
-	Capabilities  []string `json:"capabilities,omitempty"`
+	OS           string   `json:"os,omitempty"`
+	Arch         string   `json:"arch,omitempty"`
+	Hostname     string   `json:"hostname,omitempty"`
+	OSVersion    string   `json:"osVersion,omitempty"`
+	AgentVersion string   `json:"agentVersion,omitempty"`
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Addresses are the machine's own unicast IP addresses, IPv4 first,
+	// loopback and link-local ones left out.
+	Addresses     []string `json:"addresses,omitempty"`
 	LastHeartbeat string   `json:"lastHeartbeat,omitempty"`
 	// RTTMilliseconds is the round trip of the last heartbeat to the API.
 	RTTMilliseconds int64       `json:"rttMilliseconds,omitempty"`
@@ -250,6 +256,28 @@ type RunSpec struct {
 	// "os/arch" plus ";native", ";isolation=<kind>" or ";wasm".
 	Platform      string `json:"platform,omitempty"`
 	RestartPolicy string `json:"restartPolicy,omitempty"`
+	// ReplaceCmd makes Args replace the image's Cmd instead of following
+	// it, as the args of a Kubernetes container do.
+	ReplaceCmd bool `json:"replaceCmd,omitempty"`
+	// Hostname of the instance where the isolation gives it one (a jail).
+	Hostname string `json:"hostname,omitempty"`
+	// Files are written into the instance's own copy of the image's
+	// filesystem before it starts: the volumes of a Pod (configMap,
+	// secret, downwardAPI, projected; emptyDir as a directory).
+	Files []File `json:"files,omitempty"`
+}
+
+// File is a file or directory placed into an image's filesystem.
+type File struct {
+	// Path inside the image's filesystem, absolute, with forward slashes.
+	Path string `json:"path"`
+	// Data is the content (base64 in JSON).
+	Data []byte `json:"data,omitempty"`
+	// Mode is the permission bits; 0644 (files) or 0755 (directories)
+	// when zero.
+	Mode int32 `json:"mode,omitempty"`
+	// Dir makes an empty directory instead of a file.
+	Dir bool `json:"dir,omitempty"`
 }
 
 const (

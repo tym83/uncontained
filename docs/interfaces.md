@@ -35,7 +35,7 @@ them.
 | `exec` | runs OS processes (`variants`) |
 | `wasm` | runs WASI preview 1 modules (wazero, every GOOS) |
 | `app:<name>@<major>` | an installed application, e.g. `app:google-chrome@143` |
-| `container:<os>/<arch>;isolation=<kind>` | runs OCI images of that platform; `isolation` is `process`, `jail`, `zone`, `namespaces`, `sandbox` or `vm` |
+| `container:<os>/<arch>;isolation=<kind>` | runs OCI images of that platform; `isolation` is `process`, `chroot`, `jail`, `zone`, `namespaces`, `sandbox` or `vm` |
 
 ### Program (namespaced)
 

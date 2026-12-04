@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -150,6 +151,8 @@ func main() {
 	count := flag.Bool("count", false, "with -once, increment the counter in $UNC_STATE and print it")
 	tick := flag.Duration("tick", 0, "while serving, also increment the counter every interval and log it")
 	bench := flag.Int("bench", 0, "count the primes below N by trial division, print the time and exit (a CPU workload)")
+	printEnv := flag.String("env", "", "print the environment variables with this prefix (\"*\" for all) and exit")
+	cat := flag.Bool("cat", false, "print the files named as arguments and exit (1 if one is missing); absolute paths are taken below $UNC_ROOTFS when it is set")
 	flag.Parse()
 
 	if *bench > 0 {
@@ -157,6 +160,36 @@ func main() {
 		n := primes(*bench)
 		fmt.Printf("bench primes<%d=%d in %.3f s %s/%s\n", *bench, n, time.Since(t).Seconds(), runtime.GOOS, runtime.GOARCH)
 		return
+	}
+
+	// Checks for the conformance subset of the node provider (the upstream
+	// e2e images have no FreeBSD or illumos builds).
+	if *printEnv != "" {
+		env := os.Environ()
+		sort.Strings(env)
+		for _, e := range env {
+			if *printEnv == "*" || strings.HasPrefix(e, *printEnv) {
+				fmt.Println(e)
+			}
+		}
+		return
+	}
+	if *cat {
+		rc := 0
+		for _, f := range flag.Args() {
+			p := f
+			if r := os.Getenv("UNC_ROOTFS"); r != "" && strings.HasPrefix(f, "/") {
+				p = filepath.Join(r, filepath.FromSlash(f))
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "%s: %v\n", f, err)
+				rc = 1
+				continue
+			}
+			fmt.Printf("%s=%s\n", f, strings.TrimRight(string(b), "\n"))
+		}
+		os.Exit(rc)
 	}
 
 	if *count {

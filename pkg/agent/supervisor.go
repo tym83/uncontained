@@ -278,7 +278,10 @@ func (s *supervisor) watch(ctx context.Context, proc process) (int, error) {
 		defer t.Stop()
 		ckptC = t.C
 	}
-	lastOut := s.out.version()
+	// Output written between the claim's snapshot and this point would
+	// otherwise not be reported until the process writes again: report at
+	// the first tick in any case.
+	lastOut := int64(-1)
 	for {
 		select {
 		case r := <-done:
