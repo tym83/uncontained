@@ -104,9 +104,11 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	if len(spec.Files) > 0 && !wasm {
 		runRoot = filepath.Join(s.a.o.StateDir, "runs", s.run.UID, "rootfs")
 		if err := cloneTree(rootfs, runRoot); err != nil {
+			_ = os.RemoveAll(runRoot)
 			return nil, fmt.Errorf("copy the image's filesystem: %w", err)
 		}
 		if err := writeFiles(runRoot, spec.Files); err != nil {
+			_ = os.RemoveAll(runRoot)
 			return nil, err
 		}
 		rootfs = runRoot
@@ -173,6 +175,9 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		// it after the chroot.
 		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv}
 		if cleanup, err = enterRootfs(cmd, rootfs, volume, wd, spec.Hostname); err != nil {
+			if runRoot != "" {
+				_ = os.RemoveAll(runRoot)
+			}
 			return nil, err
 		}
 	}
@@ -238,6 +243,9 @@ func cloneTree(src, dst string) error {
 			}
 			return nil
 		case info.Mode().IsRegular():
+			// Never open an existing t for writing: it may be a link to
+			// the shared image.
+			_ = os.Remove(t)
 			if os.Link(p, t) == nil {
 				return nil
 			}
@@ -253,7 +261,7 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode|0o600)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, mode|0o600)
 	if err != nil {
 		return err
 	}
