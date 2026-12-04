@@ -109,7 +109,9 @@ func main() {
 		Name: *name, Labels: extra, Heartbeat: *heartbeat, LeaseDuration: *lease,
 		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, DisableTunnel: *noTunnel, Resync: *resync,
 	})
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// On SIGTERM too (a service manager, kill(1)) the agent stops its Runs
+	// before it exits, so that no process outlives it.
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
 	log.Printf("uncontained-agent %s on %s/%s, machine %s, server %s", agent.Version, runtime.GOOS, runtime.GOARCH, a.Name(), cfg.Server)
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {

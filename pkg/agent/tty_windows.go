@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -70,12 +69,18 @@ func (t *winTTY) start(cmd *exec.Cmd) error {
 			return err
 		}
 	}
+	// The environment block: NUL-terminated strings, then one more NUL.
 	var envBlock *uint16
 	if len(cmd.Env) > 0 {
-		b, err := windows.UTF16FromString(strings.Join(cmd.Env, "\x00") + "\x00")
-		if err != nil {
-			return errors.New("environment contains a NUL byte")
+		var b []uint16
+		for _, e := range cmd.Env {
+			u, err := windows.UTF16FromString(e) // with its NUL
+			if err != nil {
+				return errors.New("environment contains a NUL byte")
+			}
+			b = append(b, u...)
 		}
+		b = append(b, 0)
 		envBlock = &b[0]
 	}
 	app, err := windows.UTF16PtrFromString(cmd.Path)
