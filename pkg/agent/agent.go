@@ -197,6 +197,8 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 			Message: fmt.Sprintf("agent %s, lease renewed", Version), LastTransitionTime: now(),
 		}}, extraConditions()...),
 	}
+	// null removes a pod CIDR left from an earlier run with zones
+	status["podCIDR"] = nil
 	if podCIDRHook != nil {
 		if c := podCIDRHook(); c != "" {
 			status["podCIDR"] = c

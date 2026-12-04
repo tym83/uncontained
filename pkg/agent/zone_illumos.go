@@ -623,8 +623,15 @@ func ZoneEnter(root string, argv []string) error {
 }
 
 // zoneCommand builds a command that runs argv inside the zone of a Run,
-// in its filesystem (for exec into a Pod).
+// in its filesystem (for exec into a Pod). zlogin joins its arguments
+// into one line for the zone's shell, so each is quoted.
 func zoneCommand(zone, runID string, argv []string) *exec.Cmd {
 	root := "/unc/r" + strings.ReplaceAll(runID, "-", "") + "/root"
-	return exec.Command("/usr/sbin/zlogin", append([]string{zone, "/unc/bin/uncontained-agent", "zone-enter", root}, argv...)...)
+	args := []string{zone, "/unc/bin/uncontained-agent", "zone-enter", root}
+	for _, a := range argv {
+		args = append(args, shellQuote(a))
+	}
+	return exec.Command("/usr/sbin/zlogin", args...)
 }
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
