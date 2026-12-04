@@ -1,0 +1,52 @@
+# RBAC in the core for the container module's components. The core keeps
+# RBAC for everything, including the module's resources: the module asks the
+# core (SubjectAccessReview) for every decision.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "unc:nodes"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:node"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:nodes"}]
+---
+# The module's kube-apiserver sends TokenReviews and SubjectAccessReviews.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "unc:module-auth-delegator"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:auth-delegator"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: "system:unc-module"}]
+---
+# The module's kube-apiserver calling kubelets (logs, exec, port-forward).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "unc:module-kubelet-api"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "system:kubelet-api-admin"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: "kube-apiserver-kubelet-client"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: "unc:module-mirror"}
+rules:
+- apiGroups: [""]
+  resources: [namespaces, serviceaccounts, resourcequotas]
+  verbs: [get, list, watch]
+- apiGroups: [""]
+  resources: [resourcequotas/status]
+  verbs: [update]
+- apiGroups: [admissionregistration.k8s.io]
+  resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations,
+              validatingadmissionpolicies, validatingadmissionpolicybindings,
+              mutatingadmissionpolicies, mutatingadmissionpolicybindings]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: "unc:module-mirror"}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "unc:module-mirror"}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: "unc-module-mirror"}]
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: kube-node-lease}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: kube-public}

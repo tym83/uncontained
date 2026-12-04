@@ -42,6 +42,9 @@ import (
 	uapiserver "github.com/tym83/uncontained/internal/apiserver"
 	"github.com/tym83/uncontained/internal/controller"
 	"github.com/tym83/uncontained/pkg/chain"
+	// Resource-level delegation of container resources to a removable
+	// module (docs/resource-delegation.md).
+	"github.com/tym83/uncontained/pkg/delegation"
 )
 
 func init() {
@@ -124,6 +127,9 @@ func main() {
 
 func newCommand(o ours, files uapiserver.Files) *cobra.Command {
 	s := server.NewOptions()
+	// Tokens bound to pods and nodes of a container module validate
+	// against the module (pkg/delegation); without one, as before.
+	s.Authentication.ServiceAccounts.OptionalTokenGetter = delegation.TokenGetter(s.Authentication.ServiceAccounts.OptionalTokenGetter)
 	cmd := &cobra.Command{
 		Use: "uncontained-apiserver",
 		Long: `uncontained-apiserver serves the Kubernetes API without the container
@@ -198,6 +204,17 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 	if err != nil {
 		return err
 	}
+	srv.GenericAPIServer.AddPostStartHookOrDie("uncontained-chain-start", func(hc genericapiserver.PostStartHookContext) error {
+		return chain.Started(ctx, chain.Start{
+			Loopback:        rest.CopyConfig(hc.LoopbackClientConfig),
+			ProxyClientCert: opts.ProxyClientCertFile,
+			ProxyClientKey:  opts.ProxyClientKeyFile,
+
+			ServiceAccountIssuer:         firstIssuer(opts),
+			ServiceAccountSigningKeyFile: opts.ServiceAccountSigningKeyFile,
+			APIAudiences:                 apiAudiences(opts),
+		})
+	})
 	if o.controllers {
 		srv.GenericAPIServer.AddPostStartHookOrDie("uncontained-controllers", func(hc genericapiserver.PostStartHookContext) error {
 			cfg := rest.CopyConfig(hc.LoopbackClientConfig)
@@ -234,4 +251,23 @@ func run(ctx context.Context, o ours, files uapiserver.Files, opts serverOptions
 		return err
 	}
 	return prepared.Run(ctx)
+}
+
+func firstIssuer(opts serverOptions) string {
+	if a := opts.Authentication; a != nil && a.ServiceAccounts != nil && len(a.ServiceAccounts.Issuers) > 0 {
+		return a.ServiceAccounts.Issuers[0]
+	}
+	return ""
+}
+
+func apiAudiences(opts serverOptions) []string {
+	if a := opts.Authentication; a != nil {
+		if len(a.APIAudiences) > 0 {
+			return a.APIAudiences
+		}
+		if a.ServiceAccounts != nil {
+			return a.ServiceAccounts.Issuers
+		}
+	}
+	return nil
 }

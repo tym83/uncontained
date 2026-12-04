@@ -1,0 +1,41 @@
+
+# Unmodified kubelet, scheduler, controller manager and kubectl, all pointed at the core
+$ kubectl get nodes -o wide
+NAME             STATUS   ROLES    AGE   VERSION   INTERNAL-IP   EXTERNAL-IP   OS-IMAGE             KERNEL-VERSION           CONTAINER-RUNTIME
+ip-10-0-142-53   Ready    <none>   7s    v1.37.3   10.0.142.53   <none>        Ubuntu 24.04.5 LTS   7.0.0-1018-aws (amd64)   containerd://2.4.3
+$ kubectl create deployment web --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --replicas=2 -- /agnhost netexec --http-port=8080
+deployment.apps/web created
+$ kubectl expose deployment web --port=80 --target-port=8080
+service/web exposed
+$ kubectl rollout status deployment/web --timeout=180s
+deployment "web" successfully rolled out
+$ kubectl get pods,svc,endpointslices -o wide
+NAME                       READY   STATUS    RESTARTS   AGE   IP           NODE             NOMINATED NODE   READINESS GATES
+pod/web-65fdcb68bd-2k74n   1/1     Running   0          4s    10.120.0.3   ip-10-0-142-53   <none>           <none>
+pod/web-65fdcb68bd-5r78w   1/1     Running   0          4s    10.120.0.4   ip-10-0-142-53   <none>           <none>
+
+NAME                 TYPE        CLUSTER-IP       EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+service/kubernetes   ClusterIP   10.112.0.1       <none>        443/TCP   35s   <none>
+service/web          ClusterIP   10.112.188.224   <none>        80/TCP    3s    app=web
+
+NAME                                        ADDRESSTYPE   PORTS   ENDPOINTS               AGE
+endpointslice.discovery.k8s.io/kubernetes   IPv4          6443    10.0.142.53             35s
+endpointslice.discovery.k8s.io/web-rshkj    IPv4          8080    10.120.0.3,10.120.0.4   3s
+$ kubectl run probe --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --rm -i --command -- /agnhost connect web.default.svc.cluster.local:80 --timeout=5s && echo connected through DNS and the service
+All commands and output from this session will be recorded in container logs, including credentials and sensitive information passed through the command prompt.
+If you don't see a command prompt, try pressing enter.
+pod "probe" deleted from default namespace
+connected through DNS and the service
+$ kubectl exec deploy/web -- /agnhost dns-suffix
+default.svc.cluster.local,svc.cluster.local,cluster.local,us-west-2.compute.internal
+$ kubectl logs deploy/web --tail=3
+Found 2 pods, using pod/web-65fdcb68bd-2k74n
+I1204 01:48:09.686889       1 log.go:245] Started HTTP server on port 8080
+I1204 01:48:09.687468       1 log.go:245] Started UDP server on port  8081
+$ (kubectl port-forward deploy/web 18080:8080 >/dev/null 2>&1 &) ; sleep 3; curl -s localhost:18080/hostname; echo; pkill -f 'port-forward deploy/web'
+web-65fdcb68bd-2k74n
+$ kubectl get events --field-selector involvedObject.kind=Pod --sort-by=.lastTimestamp | tail -4
+12s         Normal   Started     pod/web-65fdcb68bd-5r78w   Container started
+9s          Normal   Started     pod/probe                  Container started
+9s          Normal   Created     pod/probe                  Container created
+9s          Normal   Pulled      pod/probe                  Container image "registry.k8s.io/e2e-test-images/agnhost:2.53" already present on machine and can be accessed by the pod

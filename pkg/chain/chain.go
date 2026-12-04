@@ -10,8 +10,11 @@
 package chain
 
 import (
+	"context"
 	"net/http"
 	"sync"
+
+	"k8s.io/client-go/rest"
 )
 
 // Wrapper wraps the API handler.
@@ -44,4 +47,48 @@ func Len() int {
 	mu.Lock()
 	defer mu.Unlock()
 	return len(wrappers)
+}
+
+// Start is what a start hook gets once the apiserver serves: a loopback
+// client configuration (privileged, through the full chain) and the
+// front-proxy client certificate the aggregator presents to remote
+// servers (--proxy-client-cert-file, --proxy-client-key-file; empty when
+// not set).
+//
+// ServiceAccountIssuer, ServiceAccountSigningKeyFile and APIAudiences are
+// the apiserver's --service-account-issuer (the first),
+// --service-account-signing-key-file and --api-audiences (defaulting to
+// the issuers), for hooks that issue service account tokens.
+type Start struct {
+	Loopback                        *rest.Config
+	ProxyClientCert, ProxyClientKey string
+
+	ServiceAccountIssuer         string
+	ServiceAccountSigningKeyFile string
+	APIAudiences                 []string
+}
+
+// StartHook runs after the apiserver starts serving; it must not block.
+type StartHook func(ctx context.Context, s Start) error
+
+var hooks []StartHook
+
+// OnStart registers a start hook (from an init function, like Register).
+func OnStart(h StartHook) {
+	mu.Lock()
+	defer mu.Unlock()
+	hooks = append(hooks, h)
+}
+
+// Started runs the registered start hooks in registration order.
+func Started(ctx context.Context, s Start) error {
+	mu.Lock()
+	hs := append([]StartHook(nil), hooks...)
+	mu.Unlock()
+	for _, h := range hs {
+		if err := h(ctx, s); err != nil {
+			return err
+		}
+	}
+	return nil
 }

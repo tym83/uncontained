@@ -1,0 +1,5 @@
+Ran 462 of 3206 Specs in 2585.520 seconds
+FAIL! -- 461 Passed | 1 Failed | 0 Pending | 2744 Skipped
+
+Failed:
+[FAIL] [sig-node] [DRA] CRUD Tests [It] resource.k8s.io/v1 DeviceTaintRule [Conformance] [sig-node, DRA, Conformance]

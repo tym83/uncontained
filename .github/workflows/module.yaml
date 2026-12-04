@@ -1,0 +1,126 @@
+name: container-module
+# The core plus a removable container module on one runner (Addendum 3):
+# build, stand up, record the scenes, run Kubernetes conformance, remove
+# the module. CONFORMANCE: none | smoke | full.
+on:
+  push:
+    branches: ['module/**']
+  pull_request:
+    paths: ['pkg/delegation/**', 'deploy/module/**', '.github/workflows/module.yaml']
+  workflow_dispatch:
+    inputs:
+      conformance: {description: 'none, smoke or full', default: full}
+permissions: {contents: read}
+env:
+  CONFORMANCE: ${{ github.event.inputs.conformance || 'smoke' }}
+  K8S: v1.37.3
+jobs:
+  stand:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - name: unit tests
+      run: go vet ./pkg/delegation/ ./pkg/chain/ ./deploy/module/... && go test ./pkg/delegation/ ./pkg/chain/
+    - name: build
+      run: |
+        mkdir -p out
+        v=-X=k8s.io/component-base/version
+        ld="$v.gitVersion=$K8S $v.gitMajor=1 $v.gitMinor=37 $v.gitTreeState=clean $v.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        go build -ldflags "$ld" -o out/ ./cmd/uncontained-apiserver ./cmd/uncontained-agent ./cmd/kubectl-uncontained
+        go build -o out/unc-module-mirror ./deploy/module/mirror
+        GOBIN=$PWD/out go install sigs.k8s.io/hydrophone@latest
+        ls -la out
+    - name: tools
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq conntrack asciinema >/dev/null
+        curl -fsSLo out/agg https://github.com/asciinema/agg/releases/latest/download/agg-x86_64-unknown-linux-gnu && chmod +x out/agg
+        sudo mkdir -p /opt/unc && sudo cp -r out /opt/unc/ours
+    - name: core and module
+      env: {GITHUB_TOKEN: '${{ github.token }}'}
+      run: sudo -E S=/opt/unc deploy/module/stand.sh fetch pki core
+    - name: an uncontained machine and a Program on the core
+      run: |
+        sudo -E bash -c '
+          set -euo pipefail
+          export KUBECONFIG=/opt/unc/admin.kubeconfig PATH=/opt/unc/bin:/opt/unc/ours:$PATH
+          n=$(hostname | tr A-Z a-z)
+          link=$(kubectl-uncontained join $n)
+          systemd-run --quiet --unit unc-agent /opt/unc/ours/uncontained-agent -join "$link" -state-dir /var/lib/unc-agent
+          kubectl wait --for=jsonpath="{.status.conditions[0].status}"=True machine/$n --timeout=90s
+          cat <<EOF | kubectl apply -f -
+        apiVersion: uncontained.dev/v1alpha1
+        kind: Program
+        metadata: {name: ticker, namespace: default}
+        spec:
+          restartPolicy: Always
+          variants:
+          - command: [/bin/sh, -c, "i=0; while true; do i=\$((i+1)); echo tick \$i on \$(uname -s) \$(hostname) \$(date +%T); sleep 5; done"]
+        EOF
+          sleep 15; kubectl get machines,programs,runs -A'
+    - name: record - the core alone
+      run: |
+        mkdir -p casts
+        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh before' casts/01-core-alone.cast" /dev/null
+    - name: module processes
+      run: sudo -E S=/opt/unc deploy/module/stand.sh module regfile
+    - name: record - install the module
+      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh install' casts/02-install-module.cast" /dev/null
+    - name: finish install
+      run: sudo -E S=/opt/unc deploy/module/stand.sh install node addons
+    - name: record - workloads
+      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh workload' casts/03-workloads.cast" /dev/null
+    - name: diagnostics
+      if: always()
+      run: |
+        sudo -E bash -c '
+          export KUBECONFIG=/opt/unc/admin.kubeconfig PATH=/opt/unc/bin:/opt/unc/ours:$PATH
+          kubectl get pods -A -o wide; kubectl get svc,endpointslices -A
+          iptables-save | grep -c KUBE- || true
+          iptables-save -t nat | grep -E "KUBE-SVC|KUBE-SEP" | head -20
+          journalctl -u unc-mod-proxy --no-pager | tail -20
+          kubectl -n kube-system logs deploy/coredns --tail=20
+          kubectl run diag --image=registry.k8s.io/e2e-test-images/agnhost:2.53 --restart=Never --rm -i --command -- sh -c "cat /etc/resolv.conf; nslookup web.default.svc.cluster.local; wget -qO- -T 5 http://web.default/hostname; wget -qO- -T 5 http://$(kubectl get svc web -o jsonpath={.spec.clusterIP})/hostname; wget -qO- -T5 http://$(kubectl get pod -l app=web -o jsonpath={.items[0].status.podIP}):8080/hostname" || true
+        '
+    - name: conformance
+      if: env.CONFORMANCE != 'none'
+      timeout-minutes: 280
+      run: |
+        sudo cp /opt/unc/admin.kubeconfig $HOME/core.kubeconfig && sudo chown $USER $HOME/core.kubeconfig
+        export KUBECONFIG=$HOME/core.kubeconfig
+        out/hydrophone --help 2>&1 | head -60 || true
+        focus=()
+        if [ "$CONFORMANCE" = smoke ]; then focus=(--focus 'Pods should be submitted and removed|ServiceAccounts should mount an API token into pods|Services should serve a basic endpoint from pods|DNS should provide DNS for services|should be able to retrieve and filter logs'); else focus=(--conformance); fi
+        mkdir -p results
+        out/hydrophone "${focus[@]}" --conformance-image registry.k8s.io/conformance:$K8S --output-dir results --parallel 4 2>&1 | tee results/hydrophone.log || true
+        tail -40 results/e2e.log 2>/dev/null || true
+    - name: record - remove the module
+      if: always()
+      run: |
+        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh remove' casts/04-remove-module.cast" /dev/null
+    - name: gifs
+      if: always()
+      run: |
+        for c in casts/*.cast; do out/agg --font-size 14 --idle-time-limit 2 "$c" "${c%.cast}.gif" || true; done
+        for c in casts/*.cast; do python3 -c 'import json,sys
+        for l in open(sys.argv[1]).readlines()[1:]:
+          e=json.loads(l)
+          if e[1]=="o": sys.stdout.write(e[2])' "$c" | sed 's/\x1b\[[0-9;]*m//g' > "${c%.cast}.txt"; done
+        ls -la casts
+    - name: logs
+      if: always()
+      run: |
+        mkdir -p logs
+        for u in unc-core unc-agent unc-mod-etcd unc-mod-apiserver unc-mod-mirror unc-mod-kcm unc-mod-scheduler unc-mod-containerd unc-mod-kubelet unc-mod-proxy; do sudo journalctl -u $u --no-pager > logs/$u.log 2>&1; done
+        sudo cp /opt/unc/module-registration.yaml logs/ 2>/dev/null || true
+        sudo chown -R $USER logs
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: module-stand
+        path: |
+          casts/
+          results/
+          logs/

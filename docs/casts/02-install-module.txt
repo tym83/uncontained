@@ -1,0 +1,82 @@
+
+# Install the container module: one ResourceDelegation for core/v1 resources, APIServices for the workload groups
+$ grep -E '"kind"|"name": "(containers|v1\.apps)"' /opt/unc/module-registration.yaml | cut -c1-120 | head -6
+{"apiVersion": "uncontained.dev/v1alpha1", "kind": "ResourceDelegation", "metadata": {"name": "containers", "labels": {"
+{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService", "metadata": {"name": "v1.apps", "labels": {"uncontaine
+{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService", "metadata": {"name": "v2.autoscaling", "labels": {"unc
+{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService", "metadata": {"name": "v1.autoscaling", "labels": {"unc
+{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService", "metadata": {"name": "v1.batch", "labels": {"uncontain
+{"apiVersion": "apiregistration.k8s.io/v1", "kind": "APIService", "metadata": {"name": "v1.networking.k8s.io", "labels":
+$ kubectl apply -f /opt/unc/module-registration.yaml
+resourcedelegation.uncontained.dev/containers created
+apiservice.apiregistration.k8s.io/v1.apps created
+apiservice.apiregistration.k8s.io/v2.autoscaling created
+apiservice.apiregistration.k8s.io/v1.autoscaling created
+apiservice.apiregistration.k8s.io/v1.batch created
+apiservice.apiregistration.k8s.io/v1.networking.k8s.io created
+apiservice.apiregistration.k8s.io/v1.policy created
+apiservice.apiregistration.k8s.io/v1.storage.k8s.io created
+apiservice.apiregistration.k8s.io/v1.scheduling.k8s.io created
+apiservice.apiregistration.k8s.io/v1.node.k8s.io created
+apiservice.apiregistration.k8s.io/v1.discovery.k8s.io created
+apiservice.apiregistration.k8s.io/v1.resource.k8s.io created
+apiservice.apiregistration.k8s.io/v1.storagemigration.k8s.io created
+resourcedelegation.uncontained.dev/containers-certificates-k8s-io-v1 created
+$ kubectl get resourcedelegations
+NAME                                SERVICE       RESOURCES                                                                                                                                                                   AVAILABLE   AGE
+containers                          unc-mod-api   ["pods","nodes","services","endpoints","persistentvolumes","persistentvolumeclaims","replicationcontrollers","podtemplates","limitranges","componentstatuses","bindings"]   True        13s
+containers-certificates-k8s-io-v1   unc-mod-api   ["podcertificaterequests"]                                                                                                                                                  True        13s
+$ kubectl get apiservices | grep -v Local
+NAME                              SERVICE                   AVAILABLE   AGE
+v1.apps                           kube-system/unc-mod-api   True        14s
+v1.autoscaling                    kube-system/unc-mod-api   True        14s
+v1.batch                          kube-system/unc-mod-api   True        14s
+v1.discovery.k8s.io               kube-system/unc-mod-api   True        14s
+v1.networking.k8s.io              kube-system/unc-mod-api   True        14s
+v1.node.k8s.io                    kube-system/unc-mod-api   True        14s
+v1.policy                         kube-system/unc-mod-api   True        14s
+v1.resource.k8s.io                kube-system/unc-mod-api   True        14s
+v1.scheduling.k8s.io              kube-system/unc-mod-api   True        14s
+v1.storage.k8s.io                 kube-system/unc-mod-api   True        14s
+v1.storagemigration.k8s.io        kube-system/unc-mod-api   True        14s
+v2.autoscaling                    kube-system/unc-mod-api   True        14s
+$ kubectl api-resources --api-group=''
+NAME                     SHORTNAMES   APIVERSION   NAMESPACED   KIND
+bindings                              v1           true         Binding
+componentstatuses        cs           v1           false        ComponentStatus
+configmaps               cm           v1           true         ConfigMap
+endpoints                ep           v1           true         Endpoints
+events                   ev           v1           true         Event
+limitranges              limits       v1           true         LimitRange
+namespaces               ns           v1           false        Namespace
+nodes                    no           v1           false        Node
+persistentvolumeclaims   pvc          v1           true         PersistentVolumeClaim
+persistentvolumes        pv           v1           false        PersistentVolume
+pods                     po           v1           true         Pod
+podtemplates                          v1           true         PodTemplate
+replicationcontrollers   rc           v1           true         ReplicationController
+resourcequotas           quota        v1           true         ResourceQuota
+secrets                               v1           true         Secret
+serviceaccounts          sa           v1           true         ServiceAccount
+services                 svc          v1           true         Service
+$ kubectl api-resources | wc -l
+76
+$ systemctl list-units --no-pager --plain --no-legend 'unc-*' | awk '{print $1, $4}'
+unc-agent.service running
+unc-core.service running
+unc-mod-apiserver.service running
+unc-mod-etcd.service running
+unc-mod-kcm.service running
+unc-mod-mirror.service running
+unc-mod-scheduler.service running
+
+# processes
+$ procs
+    PID   RSS COMMAND
+  29645 441956 /opt/unc/ours/uncontained-apiserver --data-dir /opt/unc/core --embedded-etcd-dir /opt/unc/core-etcd --bind-address 10.0.142.53 --advert
+  29824 13404 /opt/unc/ours/uncontained-agent -join uncontained://join?ca=LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJsekNDQVQyZ0F3SUJBZ0lVVUxyRTg1eUVL
+  29953 40292 /opt/unc/bin/etcd --name unc-mod --data-dir /opt/unc/mod-etcd --listen-client-urls http://127.0.0.1:2389 --advertise-client-urls http://
+  29969 285752 /opt/unc/bin/kube-apiserver --bind-address 127.0.0.2 --secure-port 6443 --advertise-address 10.0.142.53 --etcd-servers http://127.0.0.1
+  29989 31204 /opt/unc/ours/unc-module-mirror -core-kubeconfig /opt/unc/pki/mirror-core.kubeconfig -module-kubeconfig /opt/unc/pki/mod-admin.kubeconfi
+  30001 97672 /opt/unc/bin/kube-controller-manager --kubeconfig /opt/unc/pki/kcm.kubeconfig --authentication-kubeconfig /opt/unc/pki/kcm.kubeconfig --
+  30012 54756 /opt/unc/bin/kube-scheduler --kubeconfig /opt/unc/pki/scheduler.kubeconfig --authentication-kubeconfig /opt/unc/pki/scheduler.kubeconfig

@@ -161,3 +161,12 @@ fairness, with the user in the request context
 and the aggregator's proxying. A wrapper may serve the request (for
 example proxy `/api/v1/pods...` to a container module, and merge the
 module's resources into the `/api/v1` discovery document) or call `next`.
+
+Packages that need a client or the front-proxy certificate register a start
+hook with `chain.OnStart(func(ctx, chain.Start) error)`; the apiserver
+calls the hooks from a post-start hook with `Start{Loopback,
+ProxyClientCert, ProxyClientKey}` (the last two are
+`--proxy-client-cert-file` and `--proxy-client-key-file`). Hooks must not
+block. `pkg/delegation` uses both: it is imported by
+`cmd/uncontained-apiserver` and does nothing until a `ResourceDelegation`
+object exists (docs/resource-delegation.md).
