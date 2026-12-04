@@ -21,7 +21,7 @@ for n in ET.fromstring(sys.stdin.read()).iter("node"):
 # Wireless debugging needs a Wi-Fi connection: the emulator's AndroidWifi.
 adb shell svc wifi enable || true
 for i in $(seq 60); do
-  adb shell cmd wifi status 2>/dev/null | grep -q 'Wifi is connected' && break
+  adb shell dumpsys wifi 2>/dev/null | grep -q 'Supplicant state: COMPLETED' && break
   [ $((i % 10)) = 5 ] && adb shell cmd wifi connect-network AndroidWifi open >/dev/null 2>&1 || true
   sleep 2
 done
@@ -29,12 +29,14 @@ adb shell cmd wifi status | head -3 || true
 adb shell settings put global development_settings_enabled 1
 adb shell settings put global adb_wifi_enabled 1
 # Android asks once whether to allow wireless debugging on this network.
+# adbd logs the port it listens on ("adbwifi started on port N").
+port() { adb logcat -d -s adbd:I | grep -o 'adbwifi started on port [0-9]*' | tail -1 | grep -o '[0-9]*$' || true; }
 P=
 for i in $(seq 40); do
-  P=$(adb shell getprop service.adb.tls.port | tr -d '\r')
-  [ -n "$P" ] && [ "$P" != 0 ] && break
+  P=$(port)
+  [ -n "$P" ] && break
   # adbd gives up if Wi-Fi was not connected when the setting changed.
-  if [ $((i % 10)) = 0 ]; then
+  if [ $((i % 15)) = 0 ]; then
     adb shell settings put global adb_wifi_enabled 0; sleep 1; adb shell settings put global adb_wifi_enabled 1
   fi
   ui=$(dump || true)
@@ -44,7 +46,7 @@ for i in $(seq 40); do
   fi
   sleep 2
 done
-if [ -z "$P" ] || [ "$P" = 0 ]; then
+if [ -z "$P" ]; then
   dump > "$E/no-wireless-debugging.xml" || true
   adb exec-out screencap -p > "$E/no-wireless-debugging.png" || true
   adb shell dumpsys wifi | grep -m3 -E 'mWifiInfo|Wi-Fi is' || true
@@ -52,6 +54,7 @@ if [ -z "$P" ] || [ "$P" = 0 ]; then
   adb logcat -d | grep -iE 'AdbDebuggingManager|adbwifi|adb_wifi' | tail -20 || true
   echo "wireless debugging did not start"; exit 1
 fi
+sleep 3; P=$(port)
 echo "wireless debugging port: $P"
 adb shell am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS --es :settings:fragment_args_key toggle_adb_wireless >/dev/null
 sleep 3

@@ -83,6 +83,7 @@ class AgentService : Service() {
                 java.io.FileOutputStream(log, true).use { out ->
                     p.inputStream.bufferedReader().forEachLine { line ->
                         if (line.startsWith("@uncontained ")) command(line.removePrefix("@uncontained "))
+                        Log.i("uncontained-agent", line)
                         out.write((line + "\n").toByteArray())
                         out.flush()
                     }

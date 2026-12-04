@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -179,7 +180,7 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 	if err := helperErr(); err != nil {
 		fmt.Fprintf(s.out, "no checkpoints from this phone: %v\n", err)
 	}
-	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS}, nil
+	return &androidChrome{done: make(chan struct{}), machine: s.a.o.Name, os: s.a.info.OS, out: s.out}, nil
 }
 
 // androidChrome stands for the user's Chrome: the agent does not own its
@@ -188,9 +189,11 @@ type androidChrome struct {
 	done        chan struct{}
 	once        sync.Once
 	machine, os string
+	out         io.Writer
 
-	mu   sync.Mutex
-	last []byte
+	mu      sync.Mutex
+	last    []byte
+	lastErr string
 }
 
 func (p *androidChrome) PID() int { return 0 }
@@ -206,6 +209,14 @@ func (p *androidChrome) Checkpoint() ([]byte, error) {
 	defer p.mu.Unlock()
 	if err == nil {
 		p.last = b
+		if p.lastErr != "" {
+			fmt.Fprintln(p.out, "reading tabs again")
+			p.lastErr = ""
+		}
+	} else if err.Error() != p.lastErr {
+		// Report each new reason once in the Run's output.
+		p.lastErr = err.Error()
+		fmt.Fprintf(p.out, "cannot read tabs: %v\n", err)
 	}
 	return p.last, nil
 }
