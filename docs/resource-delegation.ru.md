@@ -108,10 +108,87 @@ Failed), состояния контейнеров со временем зап�
 `GET /containerLogs/{namespace}/{pod}/{container}` отвечает на
 `kubectl logs` из поля `status.output` запуска, где агент хранит последние
 строки вывода, и поддерживает `tailLines`, `limitBytes` и `follow`; в
-последнем случае поставщик раз в секунду перечитывает Run. На `exec`,
-`attach` и `port-forward` он отвечает кодом 501: возможность `exec` у агента
-означает, что он умеет запускать процессы, но канала от API к стандартным
-потокам уже работающего процесса у него нет.
+последнем случае поставщик раз в секунду перечитывает Run. Запросы `exec`,
+`attach` и `port-forward` поставщик передаёт на машину через туннель агента,
+о котором рассказано в следующем разделе.
+
+### Exec, attach и port-forward
+
+Командам `kubectl exec`, `attach` и `port-forward` нужен канал от API к
+процессу на машине, а до самих машин достучаться нельзя: раннеры и многие
+настоящие машины стоят за NAT, и открывать на них входящий порт агент не
+должен. Поэтому канал открывает сам агент, причём по тому же пути, по
+которому он уже ходит в ядро: это одно WebSocket-соединение
+
+```
+GET /apis/tunnel.uncontained.dev/v1alpha1/machines/<name>/proxy
+```
+
+с тем же токеном, которым агент пользуется всегда. Группу
+`tunnel.uncontained.dev` обслуживает APIService, который `unc-node-provider`
+регистрирует для себя сам (флаг `--tunnel-service`, по умолчанию
+`uncontained-system/unc-node-provider` на порту 10261, а в качестве
+удостоверяющего центра указан его серверный сертификат). Агрегатор ядра
+проверяет токен агента и права RBAC (общая роль `uncontained:agent`
+разрешает `get` для `machines/proxy`), а затем передаёт поставщику уже
+переключённое соединение вместе с именем агента в заголовках
+front-proxy, как и для любого агрегированного API. Поставщик принимает
+только соединения с клиентским сертификатом front-proxy ядра
+(`--requestheader-client-ca-file`) и пускает туннель машины лишь от того,
+кому разрешено обновлять статус этой машины; это он узнаёт у ядра запросом
+SubjectAccessReview. Такое право есть у ServiceAccount самой машины и у
+пользователя, привязанного к ней при подключении (у раннеров это их
+OIDC-идентичность). Подресурс назван `proxy`, как `nodes/proxy`, потому что
+API-сервер считает запросы к таким подресурсам долгими: он не обрывает их
+по таймауту и не держит под них место в очереди priority and fairness.
+
+Внутри WebSocket работает сессия yamux: потоки в ней открывает поставщик,
+а агент их принимает. Каждые 20 секунд yamux посылает проверку связи, и
+поэтому сессия не закрывается прокси, которые обрывают молчащие
+WebSocket-соединения (туннель Cloudflare делает это через 100 секунд).
+Рассматривались и другие варианты. Потоки HTTP/2 со стороны агента
+потребовали бы, чтобы агент работал сервером HTTP/2 на соединении, которое
+сам установил, а gRPC или SSH ради того же мультиплексирования добавили бы
+ещё один протокол и зависимость. WebSocket же проходит через все
+промежуточные узлы (агрегатор, Cloudflare), а yamux невелик и не тянет за
+собой зависимостей. Каждый поток начинается со строки JSON, где указаны
+операция, запуск, команда и признаки терминала и стандартного ввода. После
+неё exec и attach обмениваются небольшими кадрами (ввод, вывод, поток
+ошибок, конец ввода, размер терминала, код выхода), а перенаправленное
+соединение после подключения агента передаёт байты без всякой разметки.
+
+Поставщик обслуживает `/exec`, `/attach` и `/portForward` kubelet теми же
+обработчиками, что и сам kubelet (`k8s.io/cri-streaming`), поэтому
+работают и клиенты SPDY, и клиенты WebSocket, и связывает каждый запрос с
+потоком к машине пода. Вызывать эти пути может только kube-apiserver
+модуля: нужен клиентский сертификат от `--client-ca-file` с общим именем
+`kube-apiserver-kubelet-client` (`--stream-clients`).
+
+На машине команда запускается в изоляции пода, рядом с основным
+процессом.
+
+| изоляция | как команда в неё попадает |
+|---|---|
+| `jail` (FreeBSD) | `jexec <jail>`: драйвер образов называет клетку по имени запуска |
+| `zone` (illumos) | `zlogin <зона>` и `zone-exec`, то есть chroot в файловую систему контейнера внутри зоны (см. «Зоны на illumos») |
+| `chroot` (Linux, illumos) | тот же chroot, что у основного процесса (`SysProcAttr.Chroot`), с его рабочим каталогом |
+| `process` | процесс в каталоге запуска; путь из образа (`/unc-hello`) берётся из файловой системы запуска, любая другая команда ищется в `PATH` хоста |
+
+Команда получает то же окружение, что и основной процесс. С ключом `-t`
+она работает на псевдотерминале: на Unix это pty
+(`github.com/creack/pty`, процесс становится лидером сеанса, и pty служит
+ему управляющим терминалом), а на Windows это псевдоконсоль ConPTY через
+`golang.org/x/sys/windows`; в обоих случаях задаётся `TERM=xterm` и
+передаются изменения размера терминала. Без `-t` стандартный вывод и поток
+ошибок не смешиваются. Код выхода возвращается так же, как его сообщает
+kubelet, поэтому `kubectl exec` завершается сообщением
+`command terminated with exit code N`, а при разрыве соединения команда
+завершается принудительно. Attach показывает вывод основного процесса с
+момента подключения. Процессы запусков стартуют без стандартного ввода и
+без терминала, поэтому attach передаёт только вывод. Port-forward
+подключается к порту на адресе обратной петли машины: поды этих узлов
+пользуются сетью машины (клетка FreeBSD наследует её адреса), так что порт
+пода совпадает с портом машины.
 
 ### Изоляция в каждой системе
 
@@ -210,12 +287,19 @@ vxlan`) и глобальной зоной (`dladm create-overlay -e vxlan -s di
 процессами, поэтому при очень маленьком лимите памяти нужно оставить место
 и для них.
 
-**Exec.** `kubectl exec` в зону выполняет `zlogin <зона>
-/unc/bin/uncontained-agent zone-enter /unc/<запуск>/root <команда>`, то есть
-сначала входит в файловую систему контейнера через chroot; имя зоны
-хранится в `status.sandbox` запуска. Канал от API к агенту относится к
-работе над exec в поставщике, и пока она не завершена, exec, как и на
-других системах, отвечает кодом 501.
+**Exec.** `kubectl exec` в зону идёт тем же путём, что и запуск
+контейнера: агент записывает в зону описание с правами 0600, где указаны
+команда, окружение контейнера и его рабочий каталог, и выполняет `zlogin
+<зона> /unc/bin/uncontained-agent zone-exec <описание>`. Эта команда
+входит через chroot в файловую систему контейнера и замещается нужной
+программой. Поэтому окружение не попадает в аргументы процессов, а zlogin,
+который не передаёт в зону окружение агента, в этом и не нуждается. С
+ключом `-t` псевдотерминал открывает сама zone-exec внутри зоны, а байты
+идут через каналы zlogin: `zlogin -i`, который открывает терминал сам,
+теряет последний вывод короткой команды. Терминал сохраняет размер,
+который был при запуске, а код выхода возвращается в обоих режимах. Имя
+зоны хранится в `status.sandbox` запуска, а до агента команда доходит
+через тот же туннель, что и на других системах.
 
 ### Стенд и результаты
 
@@ -236,12 +320,12 @@ AuthenticationConfiguration через `CORE_ARGS`.
 | ОС | машина | узел | изоляция | под | логи | точка Service | exec |
 |---|---|---|---|---|---|---|---|
 | Linux | Debian 13 ВМ | kubelet, containerd | контейнер | Running | да | да | да |
-| FreeBSD | 15.0 ВМ | unc-node-provider | jail | Running | да | да | 501 |
-| illumos | OmniOS r151060 ВМ | unc-node-provider | chroot | Running | да | да | 501 |
-| OpenBSD | 8.0 ВМ | unc-node-provider | process | Running | да | да | 501 |
-| NetBSD | 10.1 ВМ | unc-node-provider | process | Running | да | да | 501 |
-| macOS | раннер GitHub, arm64 | unc-node-provider | process | Running | да | недоступна со стенда | 501 |
-| Windows | раннер GitHub, Server | unc-node-provider | process | Running | да | недоступна со стенда | 501 |
+| FreeBSD | 15.0 ВМ | unc-node-provider | jail | Running | да | да | да |
+| illumos | OmniOS r151060 ВМ | unc-node-provider | chroot | Running | да | да | да |
+| OpenBSD | 8.0 ВМ | unc-node-provider | process | Running | да | да | да |
+| NetBSD | 10.1 ВМ | unc-node-provider | process | Running | да | да | да |
+| macOS | раннер GitHub, arm64 | unc-node-provider | process | Running | да | недоступна со стенда | да |
+| Windows | раннер GitHub, Server | unc-node-provider | process | Running | да | недоступна со стенда | да |
 
 Проверка Service: сервис, селектор которого выбирает поды на Linux,
 FreeBSD, illumos, OpenBSD и NetBSD, получает один EndpointSlice с пятью
@@ -265,18 +349,19 @@ chroot. Зоны проверялись позже на отдельном ст�
 сборок под FreeBSD и illumos, поэтому полный набор на этих узлах запустить
 нельзя. Скрипт `hack/pods-check.sh` повторяет применимые тесты из
 `test/e2e/common/node` с образом `unc-hello` (ключи `-once`, `-env` и
-`-cat`; последний читает пути внутри `$UNC_ROOTFS`, если переменная задана)
+`-cat`, причём последний читает пути внутри `$UNC_ROOTFS`, если переменная
+задана, а для потоков `-exit`, `-tty` и `-access-log`)
 и прогоняет их на каждой ОС, включая Linux в качестве эталона.
 
-| ОС | узел | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| freebsd | поставщик, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| openbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| netbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| darwin | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| windows | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| ОС | узел | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| freebsd | поставщик, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| openbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| netbsd | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| darwin | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| windows | поставщик, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 
 Проверяется следующее: под доходит до завершения (`run`); упавший
 контейнер переводит под в Failed со своим кодом выхода (`fail`);
@@ -285,7 +370,25 @@ chroot. Зоны проверялись позже на отдельном ст�
 через окружение имя пода, пространство имён, IP-адрес пода и имя узла
 (`env-dw`); составные переменные `$(A)-$(B)` раскрываются (`expand`);
 ConfigMap, Secret и downward API (имя пода и метки) подключаются как тома
-(`vol-cm`, `vol-sec`, `vol-dw`); под удаляется (`delete`).
+(`vol-cm`, `vol-sec`, `vol-dw`); под удаляется (`delete`). Потоки kubelet
+проверяются на отдельном поде с HTTP-сервером для каждой ОС:
+`kubectl exec` без терминала возвращает вывод и код выхода 3 команды
+`/unc-hello -exit 3` (`exec`); `kubectl exec -it` запускает
+`/unc-hello -tty`, которая сообщает, что её ввод и вывод подключены к
+терминалу (`exec-tty`); через `kubectl port-forward` на порт 8080 приходит
+ответ на HTTP-запрос (`port-fwd`); `kubectl attach` показывает этот запрос
+в журнале основного процесса (`attach`).
+
+До появления туннеля поставщик отвечал на эти четыре проверки кодом 501 на
+всех системах, кроме Linux; это проверено на том же стенде с поставщиком
+предыдущей версии.
+
+| ОС | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|
+| linux | PASS | PASS | PASS | PASS |
+| freebsd, illumos, openbsd, netbsd, darwin, windows | FAIL (501) | FAIL (501) | FAIL (501) | FAIL (501) |
+
+Остальные одиннадцать проверок проходили и раньше.
 
 Вместе с зонами в скрипте появились ещё две проверки. Проверка `limits`
 запускает под с лимитами CPU и памяти и ждёт его завершения (на illumos
@@ -304,6 +407,12 @@ ConfigMap, Secret и downward API (имя пода и метки) подключ
 | illumos | поставщик, зона | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (zone) |
 | illumos | поставщик, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (chroot) |
 
+Когда в поставщике появился exec, на том же стенде прошли и четыре
+проверки потоков. На Linux и на illumos с зонами проходят все семнадцать
+проверок: в зоне `exec` возвращает код выхода 3, `exec-tty` сообщает о
+терминале на stdin и stdout, `port-fwd` доходит до собственного адреса
+зоны, а `attach` показывает запрос из глобальной зоны.
+
 ### Записи терминала
 
 Запись `15-two-modules` показывает ResourceDelegation и юниты, машины на
@@ -313,10 +422,15 @@ ConfigMap, Secret и downward API (имя пода и метки) подключ
 `16-pods-on-every-os` показывает, как `kubectl run` с селектором узла
 запускает под на каждой ОС, как все поды становятся Ready и отдают логи,
 как на один сервис отвечают пять систем и как поставщик отклоняет
-`kubectl exec` с кодом 501. Запись `16b-illumos-zones` показывает узел illumos с
-изоляцией `zone` и его подсетью подов, затем две реплики с лимитами и под
-на Linux, которые становятся Ready за 26 секунд. Дальше видно, что для
-каждого пода из шаблона склонирована своя зона с VNIC, адресом и
-ограничениями, что обе реплики слушают порт 8080 на одной машине и что на
-сервис отвечают под на Linux и обе зоны. В конце зоны исчезают вместе со
-своими подами.
+`kubectl exec` с кодом 501 (запись сделана до появления туннеля). Запись
+`16b-illumos-zones` показывает узел illumos с изоляцией `zone` и его
+подсетью подов, затем две реплики с лимитами и под на Linux, которые
+становятся Ready за 26 секунд. Дальше видно, что для каждого пода из
+шаблона склонирована своя зона с VNIC, адресом и ограничениями, что обе
+реплики слушают порт 8080 на одной машине и что на сервис отвечают под на
+Linux и обе зоны. В конце зоны исчезают вместе со своими подами. Запись
+`17-exec-everywhere` показывает APIService туннеля, `kubectl exec` с кодом
+выхода на всех семи системах, `exec -it` на pty и на псевдоконсоли
+Windows, передачу стандартного ввода, программы самого хоста рядом с
+подом в изоляции `process`, а также `port-forward` и `attach` к раннерам
+macOS и Windows, которые стоят за NAT.

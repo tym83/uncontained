@@ -1,12 +1,14 @@
 package agent
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
 	"os"
@@ -18,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/creack/pty"
 
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
 )
@@ -471,6 +475,11 @@ type zoneSpec struct {
 	Args []string `json:"args"`
 	Env  []string `json:"env"`
 	Pid  string   `json:"pid"`
+	// TTY runs the command on a pseudo-terminal opened in the zone (exec
+	// -t), Cols and Rows its size.
+	TTY  bool   `json:"tty,omitempty"`
+	Cols uint16 `json:"cols,omitempty"`
+	Rows uint16 `json:"rows,omitempty"`
 }
 
 // zoneProc is a container started in a zone.
@@ -595,6 +604,9 @@ func ZoneExec(file string) error {
 	if err := json.Unmarshal(b, &zs); err != nil {
 		return err
 	}
+	if zs.TTY {
+		os.Exit(zoneExecTTY(zs))
+	}
 	if zs.Pid != "" {
 		_ = os.WriteFile(zs.Pid, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o644)
 	}
@@ -607,31 +619,79 @@ func ZoneExec(file string) error {
 	return syscall.Exec(zs.Path, zs.Args, zs.Env)
 }
 
-// ZoneEnter is "uncontained-agent zone-enter <root> <argv...>", run by
-// zlogin inside a zone to start a further command in a container's
-// filesystem (exec into a Pod).
-func ZoneEnter(root string, argv []string) error {
-	if len(argv) == 0 {
-		return errors.New("no command")
-	}
-	if err := syscall.Chroot(root); err != nil {
-		return fmt.Errorf("chroot %s: %w", root, err)
-	}
-	_ = os.Chdir("/")
-	p := lookInRootfs("/", argv[0], os.Environ())
-	return syscall.Exec(p, argv, os.Environ())
-}
-
 // zoneCommand builds a command that runs argv inside the zone of a Run,
-// in its filesystem (for exec into a Pod). zlogin joins its arguments
-// into one line for the zone's shell, so each is quoted.
-func zoneCommand(zone, runID string, argv []string) *exec.Cmd {
-	root := "/unc/r" + strings.ReplaceAll(runID, "-", "") + "/root"
-	args := []string{zone, "/unc/bin/uncontained-agent", "zone-enter", root}
-	for _, a := range argv {
-		args = append(args, shellQuote(a))
+// in its filesystem (exec into a Pod). Like a container's entrypoint, it
+// goes through zone-exec with a 0600 spec file in the zone, so that the
+// environment never appears in process arguments; zlogin itself passes on
+// none of the agent's environment. A terminal is opened by zone-exec
+// inside the zone: zlogin -i, which would open one, drops the last output
+// of a short command, so zlogin carries the bytes over pipes.
+func zoneCommand(iso podIsolation, argv []string) (*exec.Cmd, error) {
+	id := "r" + strings.ReplaceAll(iso.Run, "-", "")
+	var nonce [6]byte
+	_, _ = rand.Read(nonce[:])
+	name := id + ".exec-" + hex.EncodeToString(nonce[:]) + ".json"
+	zs := zoneSpec{Root: "/unc/" + id + "/root", Dir: iso.Dir, Path: lookInRootfs(iso.Rootfs, argv[0], iso.Env), Args: argv, Env: iso.Env,
+		TTY: iso.TTY, Cols: iso.Width, Rows: iso.Height}
+	b, err := json.Marshal(zs)
+	if err != nil {
+		return nil, err
 	}
-	return exec.Command("/usr/sbin/zlogin", args...)
+	if err := os.WriteFile(filepath.Join(ZoneRoot, iso.Zone, "root", "unc", name), b, 0o600); err != nil {
+		return nil, err
+	}
+	return &exec.Cmd{Path: "/usr/sbin/zlogin", Args: []string{"zlogin", iso.Zone, "/unc/bin/uncontained-agent", "zone-exec", "/unc/" + name},
+		Env: []string{"PATH=/usr/sbin:/usr/bin", "LANG=C"}}, nil
 }
 
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+// zoneExecTTY runs a zone-exec spec on a pseudo-terminal inside the zone,
+// copying stdin to it and its output to stdout, and returns the exit code.
+// Bytes pass raw, so ^C reaches the terminal's line discipline as on any
+// terminal.
+func zoneExecTTY(zs zoneSpec) int {
+	p, t, err := pty.Open()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "pty:", err)
+		return 126
+	}
+	if err := pushTermModules(t); err != nil {
+		fmt.Fprintln(os.Stderr, "pty:", err)
+		return 126
+	}
+	if zs.Cols > 0 && zs.Rows > 0 {
+		_ = pty.Setsize(p, &pty.Winsize{Cols: zs.Cols, Rows: zs.Rows})
+	}
+	dir := zs.Dir
+	if dir == "" {
+		dir = "/"
+	}
+	cmd := &exec.Cmd{Path: zs.Path, Args: zs.Args, Env: zs.Env, Dir: dir, Stdin: t, Stdout: t, Stderr: t,
+		SysProcAttr: &syscall.SysProcAttr{Chroot: zs.Root, Setsid: true, Setctty: true, Ctty: 0}}
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 127
+	}
+	_ = t.Close()
+	go func() {
+		_, _ = io.Copy(p, os.Stdin)
+		_, _ = p.Write([]byte{4}) // stdin ended: ^D, as a terminal would send
+	}()
+	out := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(os.Stdout, p)
+		close(out)
+	}()
+	werr := cmd.Wait()
+	select {
+	case <-out:
+	case <-time.After(2 * time.Second):
+	}
+	var ee *exec.ExitError
+	switch {
+	case werr == nil:
+		return 0
+	case errors.As(werr, &ee):
+		return ee.ExitCode()
+	}
+	return 1
+}

@@ -164,6 +164,7 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	cleanup := func() {}
 	var cmd *exec.Cmd
 	var zp *zoneProc
+	pi := podIsolation{Kind: iso, Rootfs: rootfs, Env: env, Dir: wd}
 	switch iso {
 	case "process":
 		bin, args := inRootfs(rootfs, argv[0]), argv[1:]
@@ -172,6 +173,7 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		}
 		cmd = exec.Command(bin, args...)
 		cmd.Dir = inRootfs(rootfs, wd)
+		pi.Dir = cmd.Dir
 	case "zone":
 		// The Pod's zone; the entrypoint runs there through zlogin.
 		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv, Env: env}
@@ -183,11 +185,16 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		}
 		cleanup = zp.cleanup
 		fmt.Fprintf(s.out, "zone %s, address %s\n", zp.zone, zp.ip)
+		// kubectl exec enters the same zone and filesystem.
+		pi.Zone, pi.Run = zp.zone, s.run.UID
 	default:
 		// exec.Cmd with a path inside the new root: the kernel resolves
 		// it after the chroot.
 		cmd = &exec.Cmd{Path: lookInRootfs(rootfs, argv[0], env), Args: argv}
-		if cleanup, err = enterRootfs(cmd, rootfs, volume, wd, spec.Hostname); err != nil {
+		// A name of the Run's own (a FreeBSD jail's, an illumos zone's),
+		// for `kubectl exec` to find it by.
+		pi.Jail = "unc-" + strings.ReplaceAll(s.run.UID, "-", "")
+		if cleanup, err = enterRootfs(cmd, &pi, volume, wd, spec.Hostname); err != nil {
 			if runRoot != "" {
 				_ = os.RemoveAll(runRoot)
 			}
@@ -209,7 +216,7 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 		cleanup()
 		return nil, err
 	}
-	p := &imageProcess{execProcess: &execProcess{cmd: cmd}, volume: volume, cleanup: cleanup}
+	p := &imageProcess{execProcess: &execProcess{cmd: cmd, iso: pi}, volume: volume, cleanup: cleanup}
 	if zp != nil {
 		p.stop, p.sandbox, p.podIP = zp.stop, zp.zone, zp.ip
 	}

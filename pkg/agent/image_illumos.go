@@ -24,7 +24,9 @@ func isolation() string {
 	return "chroot"
 }
 
-func enterRootfs(cmd *exec.Cmd, rootfs, volume, wd, _ string) (func(), error) {
+func enterRootfs(cmd *exec.Cmd, iso *podIsolation, volume, wd, _ string) (func(), error) {
+	rootfs := iso.Rootfs
+	iso.Jail = ""
 	var mounted []string
 	cleanup := func() {
 		for i := len(mounted) - 1; i >= 0; i-- {

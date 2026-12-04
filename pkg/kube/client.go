@@ -29,6 +29,9 @@ type Client struct {
 	HTTP   *http.Client
 	// Watch is the client for long-lived watch requests (no overall timeout).
 	Watch *http.Client
+	// TLS is the client's TLS configuration, for connections made outside
+	// net/http (the agent's tunnel).
+	TLS *tls.Config
 	// UserAgent is sent with every request.
 	UserAgent string
 	// TokenFile, when set, is read again every TokenReload so that a
@@ -74,6 +77,7 @@ func New(c Config) (*Client, error) {
 		Token:       c.Token,
 		HTTP:        &http.Client{Transport: transport, Timeout: 30 * time.Second},
 		Watch:       &http.Client{Transport: transport},
+		TLS:         tlsConfig,
 		TokenFile:   c.TokenFile,
 		TokenReload: 30 * time.Second,
 		tokRead:     time.Now(),
@@ -185,6 +189,19 @@ func (c *Client) token() string {
 		}
 	}
 	return c.Token
+}
+
+// Header returns the headers of an authenticated request: the bearer
+// token and the user agent.
+func (c *Client) Header() http.Header {
+	h := http.Header{}
+	if t := c.token(); t != "" {
+		h.Set("Authorization", "Bearer "+t)
+	}
+	if c.UserAgent != "" {
+		h.Set("User-Agent", c.UserAgent)
+	}
+	return h
 }
 
 func (c *Client) header(req *http.Request) {

@@ -430,20 +430,46 @@ func (s *supervisor) start(ctx context.Context, restore []byte) (process, error)
 	return nil, errors.New("no driver on this machine accepts the run")
 }
 
-// ring keeps the last lines written to it.
+// ring keeps the last lines written to it and copies what is written to
+// its subscribers (`kubectl attach`).
 type ring struct {
 	mu      sync.Mutex
 	max     int
 	buf     []string
 	partial strings.Builder
 	ver     int64
+	subs    map[chan []byte]struct{}
 }
 
 func newRing(n int) *ring { return &ring{max: n} }
 
+// subscribe returns a channel that receives what is written from now on;
+// a subscriber that falls behind by more than 256 writes loses output
+// rather than slowing the process down.
+func (r *ring) subscribe() (<-chan []byte, func()) {
+	ch := make(chan []byte, 256)
+	r.mu.Lock()
+	if r.subs == nil {
+		r.subs = map[chan []byte]struct{}{}
+	}
+	r.subs[ch] = struct{}{}
+	r.mu.Unlock()
+	return ch, func() {
+		r.mu.Lock()
+		delete(r.subs, ch)
+		r.mu.Unlock()
+	}
+}
+
 func (r *ring) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for ch := range r.subs {
+		select {
+		case ch <- append([]byte(nil), p...):
+		default:
+		}
+	}
 	for _, c := range string(p) {
 		if c == '\n' {
 			r.push(r.partial.String())

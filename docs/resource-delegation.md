@@ -456,9 +456,81 @@ self-signed, because the stand's kube-apiserver does not verify kubelet
 certificates. `GET /containerLogs/{namespace}/{pod}/{container}` answers
 `kubectl logs` from the Run's `status.output` (the agent keeps the last
 lines of a Run there), with `tailLines`, `limitBytes` and `follow`, which
-polls the Run every second. `exec`, `attach` and `port-forward` answer
-501: the agent's `exec` capability means it can start processes, but there
-is no channel from the API to a running process's standard streams.
+polls the Run every second. `exec`, `attach` and `port-forward` go to
+the machine through the agent's tunnel, described next.
+
+### Exec, attach and port-forward
+
+`kubectl exec`, `attach` and `port-forward` need a channel from the API to
+a process on the machine, and the machines are not reachable: the
+runners and many real machines sit behind NAT, and an agent must not
+open an inbound port. So the agent opens the channel itself, over the
+connection it already has: one WebSocket to the core,
+
+```
+GET /apis/tunnel.uncontained.dev/v1alpha1/machines/<name>/proxy
+```
+
+with the bearer token it already uses. `tunnel.uncontained.dev` is an
+APIService that `unc-node-provider` registers for itself
+(`--tunnel-service`, `uncontained-system/unc-node-provider` on port 10261
+by default, with its serving certificate as the CA bundle); the core's
+aggregator authenticates the agent, checks RBAC (the shared
+`uncontained:agent` role grants `get` on `machines/proxy`) and hands the
+upgraded connection to the provider with the agent's identity in the
+front-proxy headers, as it does for any aggregated API. The provider
+accepts only connections that present the core's front-proxy client
+certificate (`--requestheader-client-ca-file`), and admits a machine's
+tunnel only from an identity that may update that Machine's status, which
+it asks the core with a SubjectAccessReview: the machine's own
+ServiceAccount, or the user bound to the machine at join (the runners'
+OIDC identity). The subresource is called `proxy`, like `nodes/proxy`,
+because the API server treats proxy subresources as long-running: no
+request timeout and no priority-and-fairness seat held for hours.
+
+Inside the WebSocket runs a yamux session in which the provider opens
+streams and the agent accepts them; yamux keepalives every 20 seconds keep
+the session alive through proxies that close idle WebSockets (a Cloudflare
+tunnel does after 100 seconds). Other options were weighed: HTTP/2 streams
+from the agent would need an HTTP/2 server on the agent's side of a
+connection it dialled, and gRPC or SSH add a protocol and a dependency for
+the same multiplexing; a WebSocket passes every proxy on the way (the
+aggregator, Cloudflare), and yamux is small and has no dependencies. Each
+stream starts with a JSON line (operation, the Run, the command, whether
+there is a terminal and stdin), then exec and attach exchange small frames
+(stdin, stdout, stderr, end of stdin, terminal size, exit code), while a
+forwarded connection carries raw bytes once the agent has connected.
+
+The provider serves the kubelet's `/exec`, `/attach` and `/portForward`
+with the handlers the kubelet uses (`k8s.io/cri-streaming`), so SPDY and
+WebSocket clients both work, and bridges each request to a stream of the
+pod's machine. Only the module's kube-apiserver may call them: a client
+certificate from `--client-ca-file` with the common name
+`kube-apiserver-kubelet-client` (`--stream-clients`).
+
+On the machine, exec runs inside the Pod's isolation, next to the main
+process:
+
+| isolation | how a command enters it |
+|---|---|
+| `jail` (FreeBSD) | `jexec <jail>`: the image driver names the jail after the Run |
+| `zone` (illumos) | `zlogin <zone>` and `zone-exec`, a chroot into the container's filesystem inside the zone (see Zones on illumos) |
+| `chroot` (Linux, illumos) | the same chroot as the main process (`SysProcAttr.Chroot`), with its working directory |
+| `process` | a process in the Run's directory; a path of the image (`/unc-hello`) is taken from the Run's filesystem, any other name from the host's `PATH` |
+
+Every command gets the environment the main process got. With `-t` it runs
+on a pseudo-terminal: a pty on Unix (`github.com/creack/pty`, session
+leader with the pty as its controlling terminal) and a pseudo console on
+Windows (ConPTY through `golang.org/x/sys/windows`), with `TERM=xterm` and
+terminal resizes. Without `-t`, stdout and stderr stay separate. The exit
+code comes back as the kubelet reports it, so `kubectl exec` ends with
+`command terminated with exit code N`; a broken connection kills the
+command. Attach follows the output of the main process from the moment it
+attaches; the Runs' processes are started without stdin and without a
+terminal, so attach carries output only. Port forwarding dials the port on
+the machine's loopback address: the Pods of these Nodes share the
+machine's network (a jail inherits its addresses), so the Pod's port is
+the machine's.
 
 ### Isolation on each system
 
@@ -550,12 +622,19 @@ becomes 0.5, `zone.cpu-cap` 50) and `capped-memory` with `physical` and
 its few service processes included, so a very small memory limit would
 need room for them as well.
 
-**Exec.** `kubectl exec` into a zone runs `zlogin <zone>
-/unc/bin/uncontained-agent zone-enter /unc/<run>/root <command>`, which
-chroots into the container's filesystem first; the zone's name is in the
-Run's `status.sandbox`. The channel from the API to the agent belongs to
-the exec work on the provider; until it lands, exec answers 501 as on the
-other systems.
+**Exec.** `kubectl exec` into a zone goes the same way as the
+container's entrypoint: the agent writes a 0600 spec with the command, the
+container's environment and working directory into the zone and runs
+`zlogin <zone> /unc/bin/uncontained-agent zone-exec <spec>`, which chroots
+into the container's filesystem and becomes the command. The environment
+therefore never appears in process arguments, and zlogin, which passes on
+none of the agent's environment, does not need to. With `-t`, zone-exec
+opens the pseudo-terminal inside the zone and carries its bytes over
+zlogin's pipes; `zlogin -i`, which opens one itself, drops the last output
+of a short command. The terminal keeps the size it had at the start, and
+the exit code comes back in both modes. The zone's name is in the Run's
+`status.sandbox`, and the command reaches the agent through the same tunnel
+as on the other systems.
 
 ### Stand and results
 
@@ -574,12 +653,12 @@ every system by `images.yaml`; the node pulls the variant for its own OS.
 | OS | machine | node | isolation | Pod | logs | Service endpoint | exec |
 |---|---|---|---|---|---|---|---|
 | Linux | Debian 13 VM | kubelet, containerd | container | Running | yes | yes | yes |
-| FreeBSD | 15.0 VM | unc-node-provider | jail | Running | yes | yes | 501 |
-| illumos | OmniOS r151060 VM | unc-node-provider | chroot | Running | yes | yes | 501 |
-| OpenBSD | 8.0 VM | unc-node-provider | process | Running | yes | yes | 501 |
-| NetBSD | 10.1 VM | unc-node-provider | process | Running | yes | yes | 501 |
-| macOS | GitHub runner, arm64 | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
-| Windows | GitHub runner, Server | unc-node-provider | process | Running | yes | not reachable from the stand | 501 |
+| FreeBSD | 15.0 VM | unc-node-provider | jail | Running | yes | yes | yes |
+| illumos | OmniOS r151060 VM | unc-node-provider | chroot | Running | yes | yes | yes |
+| OpenBSD | 8.0 VM | unc-node-provider | process | Running | yes | yes | yes |
+| NetBSD | 10.1 VM | unc-node-provider | process | Running | yes | yes | yes |
+| macOS | GitHub runner, arm64 | unc-node-provider | process | Running | yes | not reachable from the stand | yes |
+| Windows | GitHub runner, Server | unc-node-provider | process | Running | yes | not reachable from the stand | yes |
 
 The Service check: a Service whose selector matches Pods on Linux,
 FreeBSD, illumos, OpenBSD and NetBSD gets one EndpointSlice with five
@@ -603,18 +682,19 @@ The upstream e2e tests use agnhost and busybox images, which have no
 FreeBSD or illumos builds, so the full suite cannot run on these Nodes.
 `hack/pods-check.sh` mirrors the applicable tests of `test/e2e/common/node`
 with `unc-hello` (`-once`, `-env`, `-cat`, the last reading paths below
-`$UNC_ROOTFS` when it is set) and runs them on each OS, Linux included as
+`$UNC_ROOTFS` when it is set, and `-exit`, `-tty`, `-access-log` for the
+streams) and runs them on each OS, Linux included as
 the reference:
 
-| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| freebsd | provider, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| openbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| netbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| darwin | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
-| windows | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| OS | node | run | fail | logs | env-cm | env-sec | env-dw | expand | vol-cm | vol-sec | vol-dw | delete | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| linux | kubelet, containerd | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| freebsd | provider, jail | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| openbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| netbsd | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| darwin | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
+| windows | provider, process | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS |
 
 The checks are: a Pod runs to completion (`run`); a failing container
 fails the Pod with its exit code (`fail`); `kubectl logs` (`logs`); a
@@ -622,7 +702,23 @@ ConfigMap and a Secret as environment variables (`env-cm`, `env-sec`);
 the downward API as environment: pod name, namespace, pod IP, node name
 (`env-dw`); composed variables `$(A)-$(B)` (`expand`); a ConfigMap, a
 Secret and the downward API (pod name, labels) as volumes (`vol-cm`,
-`vol-sec`, `vol-dw`); and deleting a Pod (`delete`).
+`vol-sec`, `vol-dw`); and deleting a Pod (`delete`). The kubelet streams
+are checked against a serving Pod per OS: `kubectl exec` without a
+terminal returns the output and the exit code 3 of `/unc-hello -exit 3`
+(`exec`); `kubectl exec -it` runs `/unc-hello -tty`, which reports a
+terminal on stdin and stdout (`exec-tty`); `kubectl port-forward` to port
+8080 answers an HTTP request (`port-fwd`); and `kubectl attach` shows the
+request in the main process's log (`attach`).
+
+Before the tunnel, the provider answered these four with 501 on every
+system but Linux (the same stand, the provider of the previous version):
+
+| OS | exec | exec-tty | port-fwd | attach |
+|---|---|---|---|---|
+| linux | PASS | PASS | PASS | PASS |
+| freebsd, illumos, openbsd, netbsd, darwin, windows | FAIL (501) | FAIL (501) | FAIL (501) | FAIL (501) |
+
+The remaining eleven checks passed before as they do now.
 
 With zones the script gained two checks: `limits`, a Pod with CPU and
 memory limits runs to completion (on illumos in a capped zone), and `iso`,
@@ -640,6 +736,12 @@ with chroot it is the machine's:
 | illumos | provider, zone | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (zone) |
 | illumos | provider, chroot | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS (chroot) |
 
+With exec on the provider the same stand runs the four stream checks as
+well. On Linux and on illumos with zones all seventeen checks pass: in the
+zone, `exec` returns the exit code 3, `exec-tty` reports a terminal on
+stdin and stdout, `port-fwd` reaches the zone's own address, and `attach`
+shows the request from the global zone.
+
 ### Casts
 
 - **Two modules** (`15-two-modules`): the ResourceDelegation and the units,
@@ -649,13 +751,18 @@ with chroot it is the machine's:
 - **Pods on every OS** (`16-pods-on-every-os`): `kubectl run` with a node
   selector per OS, the Pods Ready on every system, their logs, a Service
   answered by five systems, and `kubectl exec` refused with the provider's
-  501.
+  501 (recorded before the tunnel).
 - **Zones on illumos** (`16b-illumos-zones`): the illumos node with
   isolation `zone` and its pod CIDR, two replicas with limits and a Linux
   Pod Ready in 26 s, one zone per Pod cloned from the template with its
   VNIC, address and caps, both replicas listening on port 8080 of one
   machine, a Service answered by the Linux Pod and both zones, and the
   zones removed with their Pods.
+- **Exec everywhere** (`17-exec-everywhere`): the tunnel's APIService,
+  `kubectl exec` with its exit code on all seven systems, `exec -it` on a
+  pty and on a Windows pseudo console, stdin, the host's own programs next
+  to a process-isolated Pod, and `port-forward` and `attach` to the macOS
+  and Windows runners behind NAT.
 
 ## Upstreaming
 

@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -153,7 +154,28 @@ func main() {
 	bench := flag.Int("bench", 0, "count the primes below N by trial division, print the time and exit (a CPU workload)")
 	printEnv := flag.String("env", "", "print the environment variables with this prefix (\"*\" for all) and exit")
 	cat := flag.Bool("cat", false, "print the files named as arguments and exit (1 if one is missing); absolute paths are taken below $UNC_ROOTFS when it is set")
+	exit := flag.Int("exit", -1, "print a line and exit with this code")
+	tty := flag.Bool("tty", false, "print whether stdin and stdout are terminals, and TERM, then exit")
+	echo := flag.Bool("echo", false, "print every line read from stdin back with a prefix until end of input")
+	accessLog := flag.Bool("access-log", false, "while serving, log every request")
 	flag.Parse()
+
+	// Checks for kubectl exec on the node provider's nodes.
+	if *exit >= 0 {
+		fmt.Printf("unc-hello %s/%s exiting with %d\n", runtime.GOOS, runtime.GOARCH, *exit)
+		os.Exit(*exit)
+	}
+	if *tty {
+		fmt.Printf("tty stdin=%v stdout=%v TERM=%s %s/%s\n", isTerminal(os.Stdin), isTerminal(os.Stdout), os.Getenv("TERM"), runtime.GOOS, runtime.GOARCH)
+		return
+	}
+	if *echo {
+		sc := bufio.NewScanner(os.Stdin)
+		for sc.Scan() {
+			fmt.Printf("%s/%s got: %s\n", runtime.GOOS, runtime.GOARCH, sc.Text())
+		}
+		return
+	}
 
 	if *bench > 0 {
 		t := time.Now()
@@ -232,7 +254,14 @@ func main() {
 	http.HandleFunc("/", handler)
 	http.HandleFunc("/count", countHandler)
 	http.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
-	log.Fatal(http.Serve(ln, nil))
+	var h http.Handler = http.DefaultServeMux
+	if *accessLog {
+		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			log.Printf("%s %s from %s", r.Method, r.URL.Path, r.RemoteAddr)
+			http.DefaultServeMux.ServeHTTP(w, r)
+		})
+	}
+	log.Fatal(http.Serve(ln, h))
 }
 
 // listenTCP is the default listener for every GOOS with sockets.
@@ -255,4 +284,11 @@ func primes(n int) int {
 		}
 	}
 	return c
+}
+
+// isTerminal tells a character device (a terminal or console) from a
+// pipe or file, on every system.
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

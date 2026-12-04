@@ -27,9 +27,6 @@ func main() {
 	if len(os.Args) > 2 && os.Args[1] == "zone-exec" {
 		log.Fatal(agent.ZoneExec(os.Args[2]))
 	}
-	if len(os.Args) > 3 && os.Args[1] == "zone-enter" {
-		log.Fatal(agent.ZoneEnter(os.Args[2], os.Args[3:]))
-	}
 	var (
 		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
 		token       = flag.String("token", "", "bearer token")
@@ -45,6 +42,7 @@ func main() {
 		stateDir    = flag.String("state-dir", "", "directory for the wasm cache and run state")
 		statusFile  = flag.String("status-file", "", "write a JSON status summary here after every heartbeat")
 		noExec      = flag.Bool("disable-exec", false, "do not offer the exec capability")
+		noTunnel    = flag.Bool("disable-tunnel", false, "do not open the tunnel for kubectl exec, attach and port-forward")
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
 		regTokens   = flag.String("registry-token-file", "", `bearer tokens for registries, lines "<registry> <token>" or one token for all`)
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
@@ -106,9 +104,11 @@ func main() {
 	}
 	a := agent.New(c, agent.Options{
 		Name: *name, Labels: extra, Heartbeat: *heartbeat, LeaseDuration: *lease,
-		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, Resync: *resync,
+		StateDir: *stateDir, StatusFile: *statusFile, DisableExec: *noExec, DisableTunnel: *noTunnel, Resync: *resync,
 	})
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	// On SIGTERM too (a service manager, kill(1)) the agent stops its Runs
+	// before it exits, so that no process outlives it.
+	ctx, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	defer stop()
 	log.Printf("uncontained-agent %s on %s/%s, machine %s, server %s", agent.Version, runtime.GOOS, runtime.GOARCH, a.Name(), cfg.Server)
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {

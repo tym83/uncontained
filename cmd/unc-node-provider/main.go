@@ -1,9 +1,11 @@
 // unc-node-provider makes the machines of an uncontained core Nodes of a
 // container module's Pod API, virtual-kubelet style: Pods bound to them
 // run as Runs of the uncontained agents (in a jail, a chroot or as plain
-// processes, by the machine), and their logs are served through a kubelet
-// API endpoint. See docs/resource-delegation.md, "Two implementations of
-// the Pod API".
+// processes, by the machine), and their logs, exec, attach and port
+// forwarding are served through a kubelet API endpoint; exec, attach and
+// port forwarding reach the machines through the reverse tunnels their
+// agents open (pkg/tunnel). See docs/resource-delegation.md, "Two
+// implementations of the Pod API" and "Exec, attach and port-forward".
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,6 +27,7 @@ import (
 
 	"github.com/tym83/uncontained/pkg/agent"
 	"github.com/tym83/uncontained/pkg/nodeprovider"
+	"github.com/tym83/uncontained/pkg/tunnel"
 )
 
 func main() {
@@ -39,6 +43,12 @@ func main() {
 		keyFile    = flag.String("tls-private-key-file", "", "key of -tls-cert-file")
 		clientCA   = flag.String("client-ca-file", "", "require client certificates signed by this CA on the kubelet API")
 		interval   = flag.Duration("interval", 2*time.Second, "reconcile interval")
+		streamCN   = flag.String("stream-clients", "kube-apiserver-kubelet-client", "comma-separated common names of client certificates allowed to exec, attach and forward ports")
+		tunPort    = flag.Int("tunnel-port", 10261, "port of the endpoint the agents' tunnels reach through the core (0: no tunnels, no exec)")
+		rhCA       = flag.String("requestheader-client-ca-file", "", "CA of the core's front-proxy client certificate (needed for tunnels)")
+		rhNames    = flag.String("requestheader-allowed-names", "front-proxy-client", "comma-separated common names accepted from the front-proxy CA")
+		tunSvc     = flag.String("tunnel-service", "uncontained-system/unc-node-provider", "<namespace>/<name> under which the core reaches the tunnel endpoint; the provider registers the APIService of "+tunnel.Group+" for it (empty: register nothing)")
+		tunCA      = flag.String("tunnel-ca-file", "", "CA of -tls-cert-file for the APIService (default: the serving certificate itself)")
 	)
 	flag.Parse()
 	log.SetFlags(log.LstdFlags | log.LUTC)
@@ -71,15 +81,39 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	p := nodeprovider.New(kc, dyn, o)
+	so := nodeprovider.ServerOptions{CertFile: *certFile, KeyFile: *keyFile, ClientCAFile: *clientCA,
+		StreamClients: split(*streamCN)}
+	to := nodeprovider.TunnelOptions{Port: *tunPort, RequestHeaderCAFile: *rhCA, AllowedNames: split(*rhNames),
+		Service: *tunSvc, CAFile: *tunCA}
+	if ns, name, ok := strings.Cut(*tunSvc, "/"); ok {
+		so.DNSNames = []string{name + "." + ns + ".svc"}
+	}
 	go func() {
-		if err := p.Serve(ctx, nodeprovider.ServerOptions{CertFile: *certFile, KeyFile: *keyFile, ClientCAFile: *clientCA}); err != nil {
+		if err := p.Serve(ctx, so); err != nil {
 			log.Fatalf("kubelet API: %v", err)
 		}
 	}()
+	if *tunPort != 0 {
+		go func() {
+			if err := p.ServeTunnels(ctx, so, to); err != nil {
+				log.Fatalf("tunnels: %v", err)
+			}
+		}()
+	}
 	log.Printf("unc-node-provider %s: nodes at %s:%d", agent.Version, *nodeIP, *port)
 	if err := p.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
+}
+
+func split(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // defaultIP is the source address of the default route.

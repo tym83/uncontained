@@ -10,6 +10,7 @@ package nodeprovider
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hashicorp/yamux"
 	coordv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -76,6 +78,11 @@ type Provider struct {
 	dyn dynamic.Interface
 	o   Options
 
+	tun      tunnels
+	certOnce sync.Once
+	cert     tls.Certificate
+	certErr  error
+
 	mu        sync.Mutex
 	machines  map[string]*api.Machine // node name -> machine, for eligible machines
 	lastLease map[string]time.Time
@@ -106,7 +113,7 @@ func New(kc kubernetes.Interface, dyn dynamic.Interface, o Options) *Provider {
 	if o.Logf == nil {
 		o.Logf = log.Printf
 	}
-	return &Provider{kc: kc, dyn: dyn, o: o, machines: map[string]*api.Machine{},
+	return &Provider{kc: kc, dyn: dyn, o: o, machines: map[string]*api.Machine{}, tun: tunnels{sessions: map[string]*yamux.Session{}},
 		lastLease: map[string]time.Time{}, retryAt: map[string]time.Time{}, podIPs: map[string]string{}}
 }
 

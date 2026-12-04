@@ -18,6 +18,7 @@ const execSupported = true
 type execProcess struct {
 	cmd  *exec.Cmd
 	once sync.Once
+	iso  podIsolation
 }
 
 func startExec(spec api.RunSpec, out io.Writer) (process, error) {
@@ -39,7 +40,7 @@ func startExec(spec api.RunSpec, out io.Writer) (process, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &execProcess{cmd: cmd}, nil
+	return &execProcess{cmd: cmd, iso: podIsolation{Kind: "process", Env: cmd.Env}}, nil
 }
 
 func (p *execProcess) PID() int { return p.cmd.Process.Pid }
