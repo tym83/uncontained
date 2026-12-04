@@ -22,6 +22,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "adb" {
 		os.Exit(adbMain(os.Args[2:]))
 	}
+	// Inside an illumos zone, zlogin runs the agent binary to enter a
+	// container's filesystem (pkg/agent/zone_illumos.go).
+	if len(os.Args) > 2 && os.Args[1] == "zone-exec" {
+		log.Fatal(agent.ZoneExec(os.Args[2]))
+	}
+	if len(os.Args) > 3 && os.Args[1] == "zone-enter" {
+		log.Fatal(agent.ZoneEnter(os.Args[2], os.Args[3:]))
+	}
 	var (
 		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
 		token       = flag.String("token", "", "bearer token")
@@ -40,6 +48,8 @@ func main() {
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
 		regTokens   = flag.String("registry-token-file", "", `bearer tokens for registries, lines "<registry> <token>" or one token for all`)
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
+		noZones     = flag.Bool("disable-zones", false, "illumos: run images chrooted instead of in zones")
+		podCIDR     = flag.String("pod-cidr", "", "illumos: subnet of the zones' own addresses (default 10.250.0.0/24)")
 		version     = flag.Bool("version", false, "print the version and exit")
 		chromeVer   = flag.String("android-chrome-version", "", "Android: Chrome's major version from PackageManager (empty: not installed)")
 		adbKeyDir   = flag.String("adb-key-dir", "", "Android: directory with the key paired with Wireless debugging")
@@ -50,6 +60,10 @@ func main() {
 	agent.RegistryTokenFile = *regTokens
 	if *insecureReg != "" {
 		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
+	}
+	agent.DisableZones = *noZones
+	if *podCIDR != "" {
+		agent.ZonePodCIDR = *podCIDR
 	}
 	if *version {
 		fmt.Printf("uncontained-agent %s %s/%s\n", agent.Version, runtime.GOOS, runtime.GOARCH)

@@ -7,6 +7,9 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
 )
@@ -62,20 +65,65 @@ func TestPodStatus(t *testing.T) {
 		return r
 	}
 	now := time.Now()
-	st := podStatus(pod, m, map[string]*api.Run{"a": run(api.PhaseRunning, nil)}, nil, now)
+	st := podStatus(pod, m, "", map[string]*api.Run{"a": run(api.PhaseRunning, nil)}, nil, now)
 	if st.Phase != corev1.PodRunning || st.PodIP != "10.0.0.9" {
 		t.Fatalf("running: %s %s", st.Phase, st.PodIP)
 	}
-	st = podStatus(pod, m, map[string]*api.Run{"a": run(api.PhaseSucceeded, &zero), "b": run(api.PhaseSucceeded, &zero)}, nil, now)
+	st = podStatus(pod, m, "", map[string]*api.Run{"a": run(api.PhaseSucceeded, &zero), "b": run(api.PhaseSucceeded, &zero)}, nil, now)
 	if st.Phase != corev1.PodSucceeded {
 		t.Fatalf("succeeded: %s", st.Phase)
 	}
-	st = podStatus(pod, m, map[string]*api.Run{"a": run(api.PhaseSucceeded, &zero), "b": run(api.PhaseFailed, &one)}, nil, now)
+	st = podStatus(pod, m, "", map[string]*api.Run{"a": run(api.PhaseSucceeded, &zero), "b": run(api.PhaseFailed, &one)}, nil, now)
 	if st.Phase != corev1.PodFailed || st.ContainerStatuses[1].State.Terminated.ExitCode != 1 {
 		t.Fatalf("failed: %s", st.Phase)
 	}
-	st = podStatus(pod, m, nil, map[string]string{"a": "no configmap"}, now)
+	st = podStatus(pod, m, "", nil, map[string]string{"a": "no configmap"}, now)
 	if st.Phase != corev1.PodPending || st.ContainerStatuses[0].State.Waiting.Reason != "CreateContainerConfigError" {
 		t.Fatalf("config error: %s", st.Phase)
+	}
+}
+
+func TestPodAddress(t *testing.T) {
+	p := New(nil, nil, Options{})
+	m := &api.Machine{}
+	m.Status.Addresses = []string{"10.0.0.9"}
+	pod := func(uid string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: types.UID(uid)}}
+	}
+	if ip := p.podAddress(pod("a"), m, nil); ip != "10.0.0.9" {
+		t.Fatalf("without a pod CIDR: %s", ip)
+	}
+	m.Status.PodCIDR = "10.250.0.0/24"
+	used := map[string]bool{"10.250.0.2": true}
+	if ip := p.podAddress(pod("a"), m, used); ip != "10.250.0.3" {
+		t.Fatalf("first free: %s", ip)
+	}
+	if ip := p.podAddress(pod("b"), m, used); ip != "10.250.0.4" {
+		t.Fatalf("next: %s", ip)
+	}
+	if ip := p.podAddress(pod("a"), m, map[string]bool{}); ip != "10.250.0.3" {
+		t.Fatalf("stable: %s", ip)
+	}
+}
+
+func TestPodLimits(t *testing.T) {
+	c := func(cpu, mem string) corev1.Container {
+		l := corev1.ResourceList{}
+		if cpu != "" {
+			l[corev1.ResourceCPU] = resource.MustParse(cpu)
+		}
+		if mem != "" {
+			l[corev1.ResourceMemory] = resource.MustParse(mem)
+		}
+		return corev1.Container{Resources: corev1.ResourceRequirements{Limits: l}}
+	}
+	pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{c("500m", "256Mi"), c("250m", "")}}}
+	l := podLimits(pod)
+	if l == nil || l.MilliCPU != 750 || l.Memory != 0 {
+		t.Fatalf("limits: %+v", l)
+	}
+	pod.Spec.Containers = []corev1.Container{c("", "")}
+	if podLimits(pod) != nil {
+		t.Fatal("no limits expected")
 	}
 }

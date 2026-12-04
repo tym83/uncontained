@@ -3,8 +3,10 @@ package nodeprovider
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -52,6 +54,24 @@ func (p *Provider) reconcilePods(ctx context.Context) error {
 		byPod[r.Labels[api.LabelPodUID]]++
 	}
 	live := map[string]bool{}
+	// Addresses in use per node: of the Pods that are not finished.
+	used := map[string]map[string]bool{}
+	p.mu.Lock()
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName == "" || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		if used[pod.Spec.NodeName] == nil {
+			used[pod.Spec.NodeName] = map[string]bool{}
+		}
+		if ip := p.podIPs[string(pod.UID)]; ip != "" {
+			used[pod.Spec.NodeName][ip] = true
+		} else if pod.Status.PodIP != "" {
+			used[pod.Spec.NodeName][pod.Status.PodIP] = true
+		}
+	}
+	p.mu.Unlock()
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		live[string(pod.UID)] = true
@@ -62,10 +82,18 @@ func (p *Provider) reconcilePods(ctx context.Context) error {
 		if m == nil {
 			continue
 		}
-		if err := p.syncPod(ctx, pod, m, runs, byPod[string(pod.UID)]); err != nil && ctx.Err() == nil {
+		ip := p.podAddress(pod, m, used[pod.Spec.NodeName])
+		if err := p.syncPod(ctx, pod, m, ip, runs, byPod[string(pod.UID)]); err != nil && ctx.Err() == nil {
 			p.o.Logf("pod %s/%s: %v", pod.Namespace, pod.Name, err)
 		}
 	}
+	p.mu.Lock()
+	for uid := range p.podIPs {
+		if !live[uid] {
+			delete(p.podIPs, uid)
+		}
+	}
+	p.mu.Unlock()
 	// Runs of Pods that are gone (the garbage collector of the core also
 	// removes them through their owner reference).
 	for _, r := range runs {
@@ -84,7 +112,7 @@ func (p *Provider) deleteRun(ctx context.Context, r *api.Run) error {
 	return err
 }
 
-func (p *Provider) syncPod(ctx context.Context, pod *corev1.Pod, m *api.Machine, runs map[string]*api.Run, nRuns int) error {
+func (p *Provider) syncPod(ctx context.Context, pod *corev1.Pod, m *api.Machine, ip string, runs map[string]*api.Run, nRuns int) error {
 	if pod.DeletionTimestamp != nil {
 		// The kubelet's part of a deletion: stop the containers (delete
 		// their Runs; the agent stops the processes), then remove the Pod.
@@ -136,7 +164,7 @@ func (p *Provider) syncPod(ctx context.Context, pod *corev1.Pod, m *api.Machine,
 			if wait {
 				continue
 			}
-			spec, err := p.runSpec(ctx, pod, &c, m)
+			spec, err := p.runSpec(ctx, pod, &c, m, ip)
 			if err != nil {
 				configErr[c.Name] = err.Error()
 				p.mu.Lock()
@@ -153,7 +181,7 @@ func (p *Provider) syncPod(ctx context.Context, pod *corev1.Pod, m *api.Machine,
 		}
 		byContainer[c.Name] = r
 	}
-	st := podStatus(pod, m, byContainer, configErr, time.Now())
+	st := podStatus(pod, m, ip, byContainer, configErr, time.Now())
 	if apiequality.Semantic.DeepEqual(st, pod.Status) {
 		return nil
 	}
@@ -215,12 +243,90 @@ func PodIP(m *api.Machine) string {
 	return ""
 }
 
-// podStatus derives a Pod's status from the Runs of its containers.
-func podStatus(pod *corev1.Pod, m *api.Machine, runs map[string]*api.Run, configErr map[string]string, now time.Time) corev1.PodStatus {
+// podAddress is the address of a Pod on machine m: one of its own from
+// the machine's pod CIDR where the machine gives each Pod a network stack
+// (an illumos zone with exclusive IP), else the machine's address. An
+// address once given stays with the Pod; used lists the node's addresses
+// taken by other Pods.
+func (p *Provider) podAddress(pod *corev1.Pod, m *api.Machine, used map[string]bool) string {
+	_, cidr, err := net.ParseCIDR(m.Status.PodCIDR)
+	if err != nil || cidr.IP.To4() == nil {
+		return PodIP(m)
+	}
+	uid := string(pod.UID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ip := p.podIPs[uid]; ip != "" {
+		return ip
+	}
+	if ip := net.ParseIP(pod.Status.PodIP); ip != nil && cidr.Contains(ip) {
+		p.podIPs[uid] = ip.String()
+		return ip.String()
+	}
+	ones, bits := cidr.Mask.Size()
+	base := binary.BigEndian.Uint32(cidr.IP.To4())
+	// .0 is the network, .1 the machine's own address on the pod network.
+	for i := uint32(2); i+1 < uint32(1)<<uint(bits-ones); i++ {
+		b := make(net.IP, 4)
+		binary.BigEndian.PutUint32(b, base+i)
+		if ip := b.String(); !used[ip] {
+			if used != nil {
+				used[ip] = true
+			}
+			p.podIPs[uid] = ip
+			return ip
+		}
+	}
+	return PodIP(m)
+}
+
+// podLimits is the sum of the containers' CPU and memory limits, the cap
+// of a sandbox the containers share; a resource some container does not
+// limit is not capped.
+func podLimits(pod *corev1.Pod) *api.Limits {
+	var l api.Limits
+	cpuOK, memOK := true, true
+	for _, c := range pod.Spec.Containers {
+		if q, ok := c.Resources.Limits[corev1.ResourceCPU]; ok {
+			l.MilliCPU += q.MilliValue()
+		} else {
+			cpuOK = false
+		}
+		if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
+			l.Memory += q.Value()
+		} else {
+			memOK = false
+		}
+	}
+	if !cpuOK {
+		l.MilliCPU = 0
+	}
+	if !memOK {
+		l.Memory = 0
+	}
+	if l.MilliCPU == 0 && l.Memory == 0 {
+		return nil
+	}
+	return &l
+}
+
+// podStatus derives a Pod's status from the Runs of its containers; ip is
+// the Pod's address (a Run that reports the address of its sandbox wins).
+func podStatus(pod *corev1.Pod, m *api.Machine, ip string, runs map[string]*api.Run, configErr map[string]string, now time.Time) corev1.PodStatus {
 	st := *pod.Status.DeepCopy()
-	if ip := PodIP(m); ip != "" {
+	for _, r := range runs {
+		if r != nil && r.Status.PodIP != "" {
+			ip = r.Status.PodIP
+		}
+	}
+	if ip == "" {
+		ip = PodIP(m)
+	}
+	if ip != "" {
 		st.PodIP, st.PodIPs = ip, []corev1.PodIP{{IP: ip}}
-		st.HostIP, st.HostIPs = ip, []corev1.HostIP{{IP: ip}}
+	}
+	if h := PodIP(m); h != "" {
+		st.HostIP, st.HostIPs = h, []corev1.HostIP{{IP: h}}
 	}
 	if st.StartTime == nil {
 		st.StartTime = ptr.To(metav1.NewTime(now))

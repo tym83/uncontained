@@ -80,6 +80,7 @@ type Provider struct {
 	machines  map[string]*api.Machine // node name -> machine, for eligible machines
 	lastLease map[string]time.Time
 	retryAt   map[string]time.Time // run name -> when to recreate a failed Run
+	podIPs    map[string]string    // pod uid -> address from its machine's pod CIDR
 }
 
 // New makes a Provider.
@@ -106,7 +107,7 @@ func New(kc kubernetes.Interface, dyn dynamic.Interface, o Options) *Provider {
 		o.Logf = log.Printf
 	}
 	return &Provider{kc: kc, dyn: dyn, o: o, machines: map[string]*api.Machine{},
-		lastLease: map[string]time.Time{}, retryAt: map[string]time.Time{}}
+		lastLease: map[string]time.Time{}, retryAt: map[string]time.Time{}, podIPs: map[string]string{}}
 }
 
 // Run reconciles until ctx is done.

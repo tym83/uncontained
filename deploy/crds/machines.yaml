@@ -38,6 +38,7 @@ spec:
               agentVersion: {type: string}
               capabilities: {type: array, items: {type: string}}
               addresses: {type: array, items: {type: string}}
+              podCIDR: {type: string}
               lastHeartbeat: {type: string, format: date-time}
               rttMilliseconds: {type: integer, format: int64}
               conditions:

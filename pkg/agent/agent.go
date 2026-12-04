@@ -45,6 +45,10 @@ type Options struct {
 	Logf   func(format string, args ...any)
 }
 
+// podCIDRHook returns the subnet the machine gives isolated instances
+// with their own network stack (illumos zones), if any.
+var podCIDRHook func() string
+
 // Agent is one machine's agent.
 type Agent struct {
 	c    *kube.Client
@@ -192,6 +196,11 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 			Type: "Ready", Status: "True", Reason: "AgentHeartbeat",
 			Message: fmt.Sprintf("agent %s, lease renewed", Version), LastTransitionTime: now(),
 		}}, extraConditions()...),
+	}
+	if podCIDRHook != nil {
+		if c := podCIDRHook(); c != "" {
+			status["podCIDR"] = c
+		}
 	}
 	if err := a.c.MergePatch(ctx, machinePath(a.o.Name)+"/status", map[string]any{"status": status}, nil); err != nil {
 		a.setErr(err)

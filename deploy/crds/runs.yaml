@@ -93,6 +93,13 @@ spec:
                     data: {type: string, format: byte}
                     mode: {type: integer, format: int32}
                     dir: {type: boolean}
+              sandbox: {type: string}
+              podIP: {type: string}
+              limits:
+                type: object
+                properties:
+                  milliCPU: {type: integer, format: int64}
+                  memory: {type: integer, format: int64}
           status:
             type: object
             properties:
@@ -106,6 +113,8 @@ spec:
               restarts: {type: integer, format: int32}
               message: {type: string}
               output: {type: array, maxItems: 50, items: {type: string, maxLength: 1024}}
+              podIP: {type: string}
+              sandbox: {type: string}
               checkpoint:
                 type: object
                 properties:
