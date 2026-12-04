@@ -4,8 +4,10 @@ Built with Go 1.26 and `CGO_ENABLED=0` in CI (`.github/workflows/ci.yaml`).
 
 ## Agent
 
-The agent uses only the standard library and wazero, so it builds for
-every target, Plan 9 included.
+The agent uses the standard library, wazero and, for its image driver,
+go-containerregistry. It builds for every target; on Plan 9 the image driver
+needs two small patches of dependencies, applied by `hack/ports.sh` (see
+[portability.md](portability.md)).
 
 | Target | Builds |
 |---|---|
@@ -24,8 +26,12 @@ with `net/http` and `encoding/json`.
 
 ## Apiserver
 
-The apiserver links Kubernetes v1.37.3 and etcd v3.7.0. Errors are the
-first lines of `go build`, paths shortened (CI run 47188792315).
+The apiserver links Kubernetes v1.37.3 and etcd v3.7.0. The table shows
+the build with the published modules; errors are the first lines of
+`go build`, paths shortened (CI run 47188792315). With the patches of
+`ports/` (`hack/ports.sh`), the control plane builds and runs on FreeBSD,
+OpenBSD, NetBSD and illumos as well: see [portability.md](portability.md)
+for the patches, where it ran and the test results.
 
 | Target | Result | First errors |
 |---|---|---|
