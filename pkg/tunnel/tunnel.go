@@ -67,6 +67,9 @@ type Request struct {
 	Height    uint16   `json:"height,omitempty"`
 	// Port is the TCP port to forward to (port-forward).
 	Port int32 `json:"port,omitempty"`
+	// Host is the address to forward to when the Pod has one of its own
+	// (an illumos zone); empty means the machine's loopback.
+	Host string `json:"host,omitempty"`
 }
 
 // Frame types.

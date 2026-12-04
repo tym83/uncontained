@@ -35,6 +35,11 @@ type podIsolation struct {
 	// Run is the Run's UID: a zone holds the filesystems of all the
 	// Pod's containers, each under a directory named after its Run.
 	Run string
+	// TTY, Width and Height describe the terminal of one exec. A zone
+	// gets its terminal inside (zone-exec opens it), the other kinds on
+	// the agent's side.
+	TTY           bool
+	Width, Height uint16
 	// Env is the environment the Run's process got.
 	Env []string
 	// Dir is its working directory: inside the root for chroot, jail and
@@ -92,16 +97,20 @@ func (a *Agent) serveExec(ctx context.Context, req tunnel.Request, st io.ReadWri
 		fail(errors.New("no command"))
 		return
 	}
+	iso.Env = append([]string(nil), iso.Env...)
+	if req.TTY {
+		// What a container runtime sets for a terminal; a plain process
+		// would otherwise inherit the agent's own TERM.
+		iso.Env = append(withoutEnv(iso.Env, "TERM"), "TERM=xterm")
+	}
+	iso.TTY, iso.Width, iso.Height = req.TTY, req.Width, req.Height
 	cmd, err := podCommand(iso, req.Command)
 	if err != nil {
 		fail(err)
 		return
 	}
-	cmd.Env = append([]string(nil), iso.Env...)
-	if req.TTY {
-		// What a container runtime sets for a terminal; a plain process
-		// would otherwise inherit the agent's own TERM.
-		cmd.Env = append(withoutEnv(cmd.Env, "TERM"), "TERM=xterm")
+	if cmd.Env == nil {
+		cmd.Env = iso.Env
 	}
 	a.o.Logf("exec in %s/%s (%s): %q tty=%v", req.Namespace, req.Run, iso.Kind, req.Command, req.TTY)
 
@@ -111,7 +120,7 @@ func (a *Agent) serveExec(ctx context.Context, req tunnel.Request, st io.ReadWri
 		outDone = make(chan struct{})
 		term    ttyProc
 	)
-	if req.TTY {
+	if req.TTY && iso.Kind != "zone" {
 		term, err = startTTY(cmd, req.Width, req.Height)
 		if err != nil {
 			fail(fmt.Errorf("start with a terminal: %w", err))
@@ -240,8 +249,9 @@ func (a *Agent) serveAttach(ctx context.Context, req tunnel.Request, st io.ReadW
 }
 
 // servePortForward connects the stream to a TCP port on this machine:
-// the pods of uncontained Nodes share the machine's network (a jail
-// inherits its addresses), so the pod's port is the machine's.
+// most pods of uncontained Nodes share the machine's network (a jail
+// inherits its addresses), so the pod's port is the machine's. A Pod with
+// an address of its own (an illumos zone) is reached there instead.
 func (a *Agent) servePortForward(ctx context.Context, req tunnel.Request, st io.ReadWriteCloser) {
 	fw := tunnel.NewFrameWriter(st)
 	if req.Port <= 0 || req.Port > 65535 {
@@ -251,7 +261,11 @@ func (a *Agent) servePortForward(ctx context.Context, req tunnel.Request, st io.
 	var d net.Dialer
 	var c net.Conn
 	var err error
-	for _, host := range []string{"127.0.0.1", "::1"} {
+	hosts := []string{"127.0.0.1", "::1"}
+	if req.Host != "" {
+		hosts = []string{req.Host}
+	}
+	for _, host := range hosts {
 		dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		c, err = d.DialContext(dctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(req.Port))))
 		cancel()

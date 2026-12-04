@@ -27,5 +27,3 @@ func enterZone(*exec.Cmd, string, string, string, string, api.RunSpec) (*zonePro
 }
 
 func ZoneExec(string) error { return errors.New("no zones on this system") }
-
-func ZoneEnter(string, []string) error { return errors.New("no zones on this system") }

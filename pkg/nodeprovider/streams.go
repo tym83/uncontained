@@ -55,6 +55,9 @@ type target struct {
 	sess      *yamux.Session
 	namespace string
 	run       string
+	// podIP is set when the Pod has an address of its own (a zone), not
+	// the machine's.
+	podIP string
 }
 
 // targetFor finds the machine of a pod and its open tunnel.
@@ -71,7 +74,11 @@ func (p *Provider) targetFor(ctx context.Context, ns, pod, container string) (*t
 	if sess == nil {
 		return nil, http.StatusServiceUnavailable, fmt.Errorf("machine %s has no tunnel open (agent too old, or not connected)", m.Name)
 	}
-	return &target{sess: sess, namespace: ns, run: RunName(pod, container)}, 0, nil
+	t := &target{sess: sess, namespace: ns, run: RunName(pod, container)}
+	if ip := po.Status.PodIP; ip != "" && ip != po.Status.HostIP {
+		t.podIP = ip
+	}
+	return t, 0, nil
 }
 
 func (p *Provider) serveExec(w http.ResponseWriter, r *http.Request) {
@@ -221,7 +228,7 @@ func (t *target) PortForward(ctx context.Context, _, _ string, port int32, strea
 		return fmt.Errorf("open a stream to the machine: %w", err)
 	}
 	defer st.Close()
-	if err := tunnel.WriteRequest(st, tunnel.Request{Op: tunnel.OpPortForward, Namespace: t.namespace, Port: port}); err != nil {
+	if err := tunnel.WriteRequest(st, tunnel.Request{Op: tunnel.OpPortForward, Namespace: t.namespace, Port: port, Host: t.podIP}); err != nil {
 		return err
 	}
 	typ, p, err := tunnel.ReadFrame(st)

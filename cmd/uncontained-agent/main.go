@@ -27,9 +27,6 @@ func main() {
 	if len(os.Args) > 2 && os.Args[1] == "zone-exec" {
 		log.Fatal(agent.ZoneExec(os.Args[2]))
 	}
-	if len(os.Args) > 3 && os.Args[1] == "zone-enter" {
-		log.Fatal(agent.ZoneEnter(os.Args[2], os.Args[3:]))
-	}
 	var (
 		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
 		token       = flag.String("token", "", "bearer token")

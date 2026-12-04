@@ -7,7 +7,7 @@ import "os/exec"
 func podCommand(iso podIsolation, argv []string) (*exec.Cmd, error) {
 	switch iso.Kind {
 	case "zone":
-		return zoneCommand(iso.Zone, iso.Run, argv), nil
+		return zoneCommand(iso, argv)
 	case "chroot":
 		return chrootCommand(iso, argv), nil
 	}

@@ -24,11 +24,39 @@ func startTTY(cmd *exec.Cmd, width, height uint16) (ttyProc, error) {
 	if width > 0 && height > 0 {
 		ws = &pty.Winsize{Cols: width, Rows: height}
 	}
-	f, err := pty.StartWithAttrs(cmd, ws, attrs)
+	attrs.Setsid, attrs.Setctty, attrs.Ctty = true, true, 0
+	p, t, err := pty.Open()
 	if err != nil {
 		return nil, err
 	}
-	return unixTTY{f}, nil
+	defer t.Close()
+	// On illumos the terminal STREAMS modules must be on the pty before
+	// the process looks at it (isatty, zlogin -i).
+	if err := pushTermModules(t); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	if ws != nil {
+		if err := pty.Setsize(p, ws); err != nil {
+			_ = p.Close()
+			return nil, err
+		}
+	}
+	if cmd.Stdin == nil {
+		cmd.Stdin = t
+	}
+	if cmd.Stdout == nil {
+		cmd.Stdout = t
+	}
+	if cmd.Stderr == nil {
+		cmd.Stderr = t
+	}
+	cmd.SysProcAttr = attrs
+	if err := cmd.Start(); err != nil {
+		_ = p.Close()
+		return nil, err
+	}
+	return unixTTY{p}, nil
 }
 
 type unixTTY struct{ *os.File }
