@@ -1,0 +1,76 @@
+diff --git b/mount_helper_plan9.go b/mount_helper_plan9.go
+new file mode 100644
+index 0000000..1008968
+--- /dev/null
++++ b/mount_helper_plan9.go
+@@ -0,0 +1,50 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package mount
++
++import (
++	"errors"
++	"io/fs"
++	"os"
++)
++
++// Plan 9 has no mount table in the Unix sense: every process has its own
++// name space, assembled with bind(1) and mount(1) and read from
++// /proc/<pid>/ns. A Kubernetes volume mount does not exist on Plan 9, so
++// there is no corrupted mount to detect; mount_unsupported.go already
++// rejects mounting itself.
++
++// IsCorruptedMnt reports false: see above.
++func IsCorruptedMnt(err error) bool {
++	return false
++}
++
++// isMountPointMatch returns true if the path in mp is the same as dir.
++func isMountPointMatch(mp MountPoint, dir string) bool {
++	return mp.Path == dir
++}
++
++// PathExists returns true if the specified path exists.
++func PathExists(path string) (bool, error) {
++	_, err := os.Stat(path)
++	if err == nil {
++		return true, nil
++	} else if errors.Is(err, fs.ErrNotExist) {
++		return false, nil
++	}
++	return false, err
++}
+diff --git a/mount_helper_unix.go b/mount_helper_unix.go
+index c1a45e8..e1333dd 100644
+--- a/mount_helper_unix.go
++++ b/mount_helper_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ /*
+ Copyright 2019 The Kubernetes Authors.
+diff --git a/mount_helper_unix_test.go b/mount_helper_unix_test.go
+index 9e22c10..4a70dd9 100644
+--- a/mount_helper_unix_test.go
++++ b/mount_helper_unix_test.go
+@@ -1,4 +1,4 @@
+-//go:build !windows
++//go:build !windows && !plan9
+ 
+ /*
+ Copyright 2019 The Kubernetes Authors.

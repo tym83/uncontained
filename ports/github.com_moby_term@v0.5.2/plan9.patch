@@ -1,0 +1,123 @@
+diff --git b/term_plan9.go b/term_plan9.go
+new file mode 100644
+index 0000000..c4c2553
+--- /dev/null
++++ b/term_plan9.go
+@@ -0,0 +1,69 @@
++package term
++
++import (
++	"errors"
++	"io"
++	"os"
++)
++
++// Plan 9 has no termios and no terminal ioctls. The console is a file
++// server (/dev/cons, cons(3)); raw mode is switched with "rawon" and
++// "rawoff" on /dev/consctl and the window size of rio(4) comes from
++// /dev/wctl, not from the file descriptor. This port reports no terminal
++// for any descriptor, which makes callers fall back to their
++// non-interactive paths, and returns an error for the operations that
++// need a terminal.
++
++var errNotSupported = errors.New("terminal operations are not supported on plan9")
++
++// terminalState holds the platform-specific state of the terminal.
++type terminalState struct{}
++
++func stdStreams() (stdIn io.ReadCloser, stdOut, stdErr io.Writer) {
++	return os.Stdin, os.Stdout, os.Stderr
++}
++
++func getFdInfo(in interface{}) (uintptr, bool) {
++	var inFd uintptr
++	if file, ok := in.(*os.File); ok {
++		inFd = file.Fd()
++	}
++	return inFd, false
++}
++
++func getWinsize(uintptr) (*Winsize, error) {
++	return &Winsize{}, errNotSupported
++}
++
++func setWinsize(uintptr, *Winsize) error {
++	return errNotSupported
++}
++
++func isTerminal(uintptr) bool {
++	return false
++}
++
++func restoreTerminal(uintptr, *State) error {
++	return errNotSupported
++}
++
++func saveState(uintptr) (*State, error) {
++	return nil, errNotSupported
++}
++
++func disableEcho(uintptr, *State) error {
++	return errNotSupported
++}
++
++func setRawTerminal(uintptr) (*State, error) {
++	return nil, errNotSupported
++}
++
++// setRawTerminalOutput is a no-op, as on other Unix-like systems.
++func setRawTerminalOutput(uintptr) (*State, error) {
++	return nil, nil
++}
++
++func makeRaw(uintptr) (*State, error) {
++	return nil, errNotSupported
++}
+diff --git a/term_test.go b/term_test.go
+index cb7b72f..227c3e9 100644
+--- a/term_test.go
++++ b/term_test.go
+@@ -1,5 +1,5 @@
+-//go:build !windows
+-// +build !windows
++//go:build !windows && !plan9
++// +build !windows,!plan9
+ 
+ package term
+ 
+diff --git a/term_unix.go b/term_unix.go
+index 579ce55..5278af6 100644
+--- a/term_unix.go
++++ b/term_unix.go
+@@ -1,5 +1,5 @@
+-//go:build !windows
+-// +build !windows
++//go:build !windows && !plan9
++// +build !windows,!plan9
+ 
+ package term
+ 
+diff --git a/termios_nonbsd.go b/termios_nonbsd.go
+index 88b7b21..fee49a8 100644
+--- a/termios_nonbsd.go
++++ b/termios_nonbsd.go
+@@ -1,5 +1,5 @@
+-//go:build !darwin && !freebsd && !netbsd && !openbsd && !windows
+-// +build !darwin,!freebsd,!netbsd,!openbsd,!windows
++//go:build !darwin && !freebsd && !netbsd && !openbsd && !windows && !plan9
++// +build !darwin,!freebsd,!netbsd,!openbsd,!windows,!plan9
+ 
+ package term
+ 
+diff --git a/termios_unix.go b/termios_unix.go
+index 60c8237..7166c7e 100644
+--- a/termios_unix.go
++++ b/termios_unix.go
+@@ -1,5 +1,5 @@
+-//go:build !windows
+-// +build !windows
++//go:build !windows && !plan9
++// +build !windows,!plan9
+ 
+ package term
+ 

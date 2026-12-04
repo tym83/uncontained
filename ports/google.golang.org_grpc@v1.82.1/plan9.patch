@@ -1,0 +1,106 @@
+diff --git a/clientconn.go b/clientconn.go
+index c4bca52..f5bf98e 100644
+--- a/clientconn.go
++++ b/clientconn.go
+@@ -1574,7 +1574,7 @@ func (ac *addrConn) createTransport(ctx context.Context, addr resolver.Address,
+ // https://github.com/grpc/proposal/blob/master/A94-grpc-subchannel-disconnections-metrics.md
+ func disconnectErrorString(info transport.GoAwayInfo) string {
+ 	err := info.Err
+-	var sysErr syscall.Errno
++	var sysErr sysErrno
+ 	switch {
+ 	case info.Reason != transport.GoAwayInvalid:
+ 		return fmt.Sprintf("GOAWAY %s", info.GoAwayCode.String())
+@@ -1582,11 +1582,11 @@ func disconnectErrorString(info transport.GoAwayInfo) string {
+ 		return "unknown"
+ 	case errors.Is(err, context.Canceled):
+ 		return "subchannel shutdown"
+-	case errors.Is(err, syscall.ECONNRESET):
++	case errors.Is(err, errConnReset):
+ 		return "connection reset"
+ 	case errors.Is(err, syscall.ETIMEDOUT), errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+ 		return "connection timed out"
+-	case errors.Is(err, syscall.ECONNABORTED):
++	case errors.Is(err, errConnAborted):
+ 		return "connection aborted"
+ 	case errors.As(err, &sysErr):
+ 		return "socket error"
+diff --git b/clientconn_errno.go b/clientconn_errno.go
+new file mode 100644
+index 0000000..f3a871c
+--- /dev/null
++++ b/clientconn_errno.go
+@@ -0,0 +1,31 @@
++/*
++ *
++ * Copyright 2026 gRPC authors.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ */
++
++//go:build !plan9
++
++package grpc
++
++import "syscall"
++
++// Socket errors that disconnectErrorString tells apart.
++type sysErrno = syscall.Errno
++
++var (
++	errConnReset    error = syscall.ECONNRESET
++	errConnAborted  error = syscall.ECONNABORTED
++)
+diff --git b/clientconn_errno_plan9.go b/clientconn_errno_plan9.go
+new file mode 100644
+index 0000000..5b529d3
+--- /dev/null
++++ b/clientconn_errno_plan9.go
+@@ -0,0 +1,36 @@
++/*
++ *
++ * Copyright 2026 gRPC authors.
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ *
++ */
++
++package grpc
++
++import (
++	"errors"
++	"syscall"
++)
++
++// Plan 9 has no errno: the kernel reports errors as strings, which the
++// syscall package returns as syscall.ErrorString. Any such error from the
++// transport counts as a socket error. Reset and abort have no distinct
++// value to compare with, so those disconnects get the generic
++// "socket error" label.
++type sysErrno = syscall.ErrorString
++
++var (
++	errConnReset   = errors.New("grpc: connection reset has no error value on plan9")
++	errConnAborted = errors.New("grpc: connection abort has no error value on plan9")
++)

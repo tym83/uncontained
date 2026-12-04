@@ -1,0 +1,20 @@
+diff --git a/exec/exec.go b/exec/exec.go
+index b7cde7f..b21ccc8 100644
+--- a/exec/exec.go
++++ b/exec/exec.go
+@@ -237,11 +237,10 @@ var _ ExitError = &ExitErrorWrapper{}
+ 
+ // ExitStatus is part of the ExitError interface.
+ func (eew ExitErrorWrapper) ExitStatus() int {
+-	ws, ok := eew.Sys().(syscall.WaitStatus)
+-	if !ok {
+-		panic("can't call ExitStatus() on a non-WaitStatus exitErrorWrapper")
+-	}
+-	return ws.ExitStatus()
++	// ExitCode is what WaitStatus.ExitStatus returns on Unix, and it also
++	// works where Sys() is not a syscall.WaitStatus (*syscall.Waitmsg on
++	// Plan 9).
++	return eew.ExitCode()
+ }
+ 
+ // CodeExitError is an implementation of ExitError consisting of an error object

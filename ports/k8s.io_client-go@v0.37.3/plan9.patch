@@ -1,0 +1,32 @@
+diff --git a/discovery/cached/memory/memcache.go b/discovery/cached/memory/memcache.go
+index 9334caf..999432f 100644
+--- a/discovery/cached/memory/memcache.go
++++ b/discovery/cached/memory/memcache.go
+@@ -21,13 +21,13 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"sync"
+-	"syscall"
+ 
+ 	openapi_v2 "github.com/google/gnostic-models/openapiv2"
+ 
+ 	errorsutil "k8s.io/apimachinery/pkg/api/errors"
+ 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+ 	"k8s.io/apimachinery/pkg/runtime/schema"
++	utilnet "k8s.io/apimachinery/pkg/util/net"
+ 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+ 	"k8s.io/apimachinery/pkg/version"
+ 	"k8s.io/client-go/discovery"
+@@ -79,11 +79,7 @@ var _ discovery.CachedDiscoveryInterfaceWithContext = &memCacheClient{}
+ // "Connection reset" error which usually means that apiserver is temporarily
+ // unavailable.
+ func isTransientConnectionError(err error) bool {
+-	var errno syscall.Errno
+-	if errors.As(err, &errno) {
+-		return errno == syscall.ECONNREFUSED || errno == syscall.ECONNRESET
+-	}
+-	return false
++	return utilnet.IsConnectionRefused(err) || utilnet.IsConnectionReset(err)
+ }
+ 
+ func isTransientError(err error) bool {

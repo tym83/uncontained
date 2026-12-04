@@ -1,0 +1,59 @@
+diff --git b/pkg/server/options/serving_plan9.go b/pkg/server/options/serving_plan9.go
+new file mode 100644
+index 0000000..0ded345
+--- /dev/null
++++ b/pkg/server/options/serving_plan9.go
+@@ -0,0 +1,33 @@
++/*
++Copyright 2026 The Kubernetes Authors.
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++*/
++
++package options
++
++import (
++	"fmt"
++	"syscall"
++)
++
++// Plan 9 has no socket options: an announced port belongs to one
++// connection directory in /net/tcp until it is closed, so neither port
++// nor address sharing can be requested.
++func permitPortReuse(network, address string, c syscall.RawConn) error {
++	return fmt.Errorf("port reuse is not supported on plan9")
++}
++
++func permitAddressReuse(network, addr string, conn syscall.RawConn) error {
++	return fmt.Errorf("address reuse is not supported on plan9")
++}
+diff --git a/pkg/server/options/serving_unix.go b/pkg/server/options/serving_unix.go
+index 99e98da..8548ab1 100644
+--- a/pkg/server/options/serving_unix.go
++++ b/pkg/server/options/serving_unix.go
+@@ -1,4 +1,4 @@
+-//go:build !windows && !illumos
++//go:build !windows && !illumos && !plan9
+ 
+ /*
+ Copyright 2020 The Kubernetes Authors.
+diff --git a/pkg/server/options/serving_unix_test.go b/pkg/server/options/serving_unix_test.go
+index 65f92b5..c0e763d 100644
+--- a/pkg/server/options/serving_unix_test.go
++++ b/pkg/server/options/serving_unix_test.go
+@@ -1,4 +1,4 @@
+-//go:build !windows && !illumos
++//go:build !windows && !illumos && !plan9
+ 
+ /*
+ Copyright 2020 The Kubernetes Authors.
