@@ -28,6 +28,19 @@ adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell dumpsys deviceidle whitelist +$PKG
 LINK="uncontained://join?server=$(python3 -c 'import urllib.parse; print(urllib.parse.quote("http://10.0.2.2:18443", safe=""))')&token=via-proxy&name=pixel-emulator"
 adb shell "am start -W -a android.intent.action.VIEW -d '$LINK' $PKG"
+# Wait for the machine through the proxy; on failure show why and stop.
+ready=
+for i in $(seq 36); do
+  st=$(curl -s -m 5 http://127.0.0.1:18443/apis/uncontained.dev/v1alpha1/machines/pixel-emulator | python3 -c 'import json,sys; d=json.load(sys.stdin); print([c["status"] for c in d.get("status",{}).get("conditions",[]) if c["type"]=="Ready"])' 2>&1)
+  echo "machine: $st"
+  case $st in *True*) ready=1; break ;; esac
+  sleep 10
+done
+if [ -z "$ready" ]; then
+  tail -20 "$E/oidc-proxy.log"
+  adb logcat -d -s uncontained-agent:V uncontained:V AndroidRuntime:E | tail -40
+  exit 1
+fi
 
 . hack/android-ui.sh
 P=$(wireless_debugging_on)
