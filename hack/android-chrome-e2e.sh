@@ -49,7 +49,7 @@ spec:
   restartPolicy: Always
   app:
     name: google-chrome
-    minMajor: 120
+    minMajor: 110 # the emulator image ships Chrome 113
     args: [--headless=new, https://cozystack.io/, https://kubernetes.io/docs/concepts/architecture/]
   state: {adapter: chrome-cdp, intervalSeconds: 10}
 YAML
@@ -58,12 +58,12 @@ cat > "$W/demo.sh" <<DEMO
 . hack/demo/lib.sh
 B=$BIN; W=$W
 tabs() { kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d | python3 -c 'import json,sys; d=json.load(sys.stdin); print("saved on", d["machine"], "("+d["os"]+")"); [print("  ", t["url"]) for t in d["tabs"]]'; }
-on() { until kubectl get run chrome-0 -o jsonpath='{.status.machine}' | grep -qx "\$1"; do sleep 2; done; }
+on() { for i in \$(seq 90); do kubectl get run chrome-0 -o jsonpath='{.status.machine}' | grep -qx "\$1" && return 0; sleep 2; done; echo "chrome-0 did not reach \$1"; kubectl get run chrome-0 -o yaml; exit 1; }
 say "Chrome on the phone is reached by a helper running as the shell user (started over adb)"
 p "adb shell sh /sdcard/Android/data/$PKG/files/start-helper.sh; sleep 3"
 p "kubectl get machines -o custom-columns=NAME:.metadata.name,OS:.status.os,CAPABILITIES:.status.capabilities"
 p "kubectl apply -f \$W/chrome.yaml"
-PAUSE=0 p "until kubectl get run chrome-0 >/dev/null 2>&1; do sleep 1; done; kubectl uncontained move chrome-0 --to runner >/dev/null 2>&1 || true; on runner; sleep 15; kubectl get run chrome-0 -o wide"
+PAUSE=0 p "for i in \$(seq 60); do kubectl get run chrome-0 >/dev/null 2>&1 && break; sleep 1; done; kubectl uncontained move chrome-0 --to runner >/dev/null 2>&1 || true; on runner; sleep 15; kubectl get run chrome-0 -o wide"
 say "open one more tab in the runner's Chrome"
 PORT=\$(head -1 \$W/runner/apps/chrome/chrome/DevToolsActivePort)
 p "curl -s -X PUT 'http://127.0.0.1:\$PORT/json/new?https://github.com/tym83/uncontained' | grep -m1 '\"url\"'"

@@ -18,7 +18,14 @@ for n in ET.fromstring(sys.stdin.read()).iter("node"):
         print((x1 + x2) // 2, (y1 + y2) // 2); break
 ' "$1" | { read -r x y || { echo "no node matching $1" >&2; return 1; }; adb shell input tap "$x" "$y"; }
 }
+# Wireless debugging needs a Wi-Fi connection: the emulator's AndroidWifi.
 adb shell svc wifi enable || true
+for i in $(seq 60); do
+  adb shell cmd wifi status 2>/dev/null | grep -q 'Wifi is connected' && break
+  [ $((i % 10)) = 5 ] && adb shell cmd wifi connect-network AndroidWifi open >/dev/null 2>&1 || true
+  sleep 2
+done
+adb shell cmd wifi status | head -3 || true
 adb shell settings put global development_settings_enabled 1
 adb shell settings put global adb_wifi_enabled 1
 # Android asks once whether to allow wireless debugging on this network.
@@ -26,6 +33,10 @@ P=
 for i in $(seq 40); do
   P=$(adb shell getprop service.adb.tls.port | tr -d '\r')
   [ -n "$P" ] && [ "$P" != 0 ] && break
+  # adbd gives up if Wi-Fi was not connected when the setting changed.
+  if [ $((i % 10)) = 0 ]; then
+    adb shell settings put global adb_wifi_enabled 0; sleep 1; adb shell settings put global adb_wifi_enabled 1
+  fi
   ui=$(dump || true)
   if grep -q 'Always allow on this network' <<<"$ui"; then
     tap 'Always allow on this network' <<<"$ui" || true
