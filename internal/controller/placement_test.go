@@ -47,6 +47,9 @@ func TestPickSkipsNotReadyAndSpreads(t *testing.T) {
 }
 
 func TestHasApp(t *testing.T) {
+	if !hasApp(machine("p", "android", true, "app:google-chrome@131;restore-only"), &api.AppSpec{Name: "google-chrome", MinMajor: 120}) {
+		t.Fatal("a restore-only Chrome is still a target")
+	}
 	m := machine("m", "darwin", true, "app:google-chrome@143")
 	if !hasApp(m, &api.AppSpec{Name: "google-chrome", MinMajor: 120}) || hasApp(m, &api.AppSpec{Name: "google-chrome", MinMajor: 150}) {
 		t.Fatal("app version matching is wrong")

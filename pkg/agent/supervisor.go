@@ -138,9 +138,13 @@ func (s *supervisor) run_(parent context.Context) {
 		}
 		s.mu.Lock()
 		s.proc = proc
-		stopping := s.stopping
+		stopping, release := s.stopping, s.release
 		s.mu.Unlock()
 		if stopping {
+			// Released while starting: the Run left before it ran.
+			if l, ok := proc.(leaver); ok && release {
+				l.Leaving()
+			}
 			proc.Stop()
 		}
 		s.setPhase(api.PhaseRunning)
@@ -148,7 +152,7 @@ func (s *supervisor) run_(parent context.Context) {
 		code, waitErr := s.watch(ctx, proc)
 
 		s.mu.Lock()
-		stopping, release := s.stopping, s.release
+		stopping, release = s.stopping, s.release
 		s.proc = nil
 		s.mu.Unlock()
 		if stopping {
@@ -394,6 +398,9 @@ func (s *supervisor) stop(release bool) {
 	proc, cancel := s.proc, s.cancel
 	s.mu.Unlock()
 	if proc != nil {
+		if l, ok := proc.(leaver); ok && release {
+			l.Leaving()
+		}
 		proc.Stop()
 	} else if cancel != nil {
 		cancel()
@@ -464,3 +471,7 @@ func (r *ring) version() int64 {
 	defer r.mu.Unlock()
 	return r.ver
 }
+
+// leaver is a process that behaves differently when its Run leaves the
+// machine (it moves away or is deleted) than when the agent stops.
+type leaver interface{ Leaving() }

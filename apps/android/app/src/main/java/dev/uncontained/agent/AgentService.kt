@@ -63,14 +63,30 @@ class AgentService : Service() {
             File(dir, "ca.crt").writeText(cfg.ca)
             args += listOf("-ca-file", File(dir, "ca.crt").path)
         }
+        ChromeHelper.discover(this)
         val log = logFile(this)
         while (running) {
             try {
                 if (log.length() > 1_000_000) log.delete()
-                val p = ProcessBuilder(args).directory(dir).redirectErrorStream(true)
-                    .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start()
+                val chrome = ChromeHelper.chromeVersion(this)
+                val full = args + if (chrome.isEmpty()) emptyList() else listOf(
+                    "-android-chrome-version", chrome,
+                    "-adb-key-dir", ChromeHelper.keyDir(this).path,
+                    "-adb-port-file", ChromeHelper.portFile(this).path,
+                )
+                val p = ProcessBuilder(full).directory(dir).redirectErrorStream(true).start()
                 proc = p
                 update("Agent running as ${cfg.name}")
+                // The agent asks for what only the app can do with lines that
+                // start with "@uncontained"; everything else goes to the log.
+                java.io.FileOutputStream(log, true).use { out ->
+                    p.inputStream.bufferedReader().forEachLine { line ->
+                        if (line.startsWith("@uncontained ")) command(line.removePrefix("@uncontained "))
+                        Log.i("uncontained-agent", line)
+                        out.write((line + "\n").toByteArray())
+                        out.flush()
+                    }
+                }
                 val code = p.waitFor()
                 Log.w(TAG, "agent exited with $code")
             } catch (e: Exception) {
@@ -81,6 +97,48 @@ class AgentService : Service() {
                 Thread.sleep(5000)
             }
         }
+    }
+
+    private fun command(cmd: String) {
+        val verb = cmd.substringBefore(' ')
+        val arg = cmd.substringAfter(' ', "")
+        when (verb) {
+            "open-url" -> openInChrome(arg)
+            else -> Log.w(TAG, "unknown agent command $cmd")
+        }
+    }
+
+    /**
+     * Opens a page in a new Chrome tab. A background service may start an
+     * activity only with "Display over other apps"; without it the page is
+     * offered as a full-screen notification that the user taps.
+     */
+    private fun openInChrome(url: String) {
+        val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .setPackage(ChromeHelper.CHROME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("create_new_tab", true)
+            .putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, "uncontained-" + System.nanoTime())
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            try {
+                startActivity(view)
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "open $url", e)
+            }
+        }
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_TABS, "Restored tabs", NotificationManager.IMPORTANCE_HIGH))
+        val id = (url.hashCode() and 0x7fffffff) or 0x1000
+        val pi = PendingIntent.getActivity(this, id, view, PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(id, Notification.Builder(this, CHANNEL_TABS)
+            .setContentTitle("Tab moved to this phone")
+            .setContentText(url)
+            .setSmallIcon(R.drawable.ic_agent)
+            .setContentIntent(pi)
+            .setFullScreenIntent(pi, true)
+            .setAutoCancel(true)
+            .build())
     }
 
     override fun onDestroy() {
@@ -110,6 +168,7 @@ class AgentService : Service() {
     companion object {
         const val TAG = "uncontained"
         const val CHANNEL = "agent"
+        const val CHANNEL_TABS = "tabs"
         const val ACTION_STOP = "dev.uncontained.agent.STOP"
         fun statusFile(ctx: Context) = File(ctx.filesDir, "status.json")
         fun logFile(ctx: Context) = File(ctx.filesDir, "agent.log")

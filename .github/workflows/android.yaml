@@ -51,3 +51,46 @@ jobs:
     - uses: actions/upload-artifact@v4
       if: always()
       with: {name: android-e2e, path: e2e/}
+
+  chrome:
+    # Chrome as a Program between the Linux runner and Chrome on the
+    # emulator, and the adb pairing client against the emulator's adbd.
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - uses: actions/download-artifact@v4
+      with: {name: apk}
+    - name: binaries
+      run: |
+        mkdir -p out
+        go build -o out/ ./cmd/uncontained-apiserver ./cmd/kubectl-uncontained ./cmd/uncontained-agent
+        # A static Linux binary runs on the x86_64 emulator as is.
+        GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o out/adb.test ./pkg/adb
+    - name: tools
+      run: |
+        sudo apt-get update -qq && sudo apt-get install -y -qq asciinema >/dev/null
+        sudo curl -sfLo /usr/local/bin/agg https://github.com/asciinema/agg/releases/download/v1.5.0/agg-x86_64-unknown-linux-gnu && sudo chmod +x /usr/local/bin/agg
+        google-chrome --version
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        target: google_apis
+        arch: x86_64
+        disable-animations: true
+        # Both parts run even if the first fails, so that one run shows both.
+        script: |
+          bash hack/android-pairing-test.sh out/adb.test || touch pairing-failed
+          bash hack/android-chrome-e2e.sh uncontained-agent.apk out
+          test ! -f pairing-failed
+    - name: gif
+      if: always()
+      run: '[ -f e2e/10b-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/10b-chrome-android.cast e2e/10b-chrome-android.gif || true'
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: android-chrome, path: e2e/}

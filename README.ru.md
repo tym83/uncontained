@@ -98,8 +98,9 @@ NAT и раннеры GitHub с Windows и macOS. Для каждой запис
 | [08-cross](docs/casts/08-cross.gif) | агент собирается под 12 платформ; видно, на чём останавливается сборка API-сервера |
 | [09-chrome](docs/casts/09-chrome.gif) | Chrome переезжает с macOS на Windows вместе с открытыми вкладками |
 | [10-image](docs/casts/10-image.gif) | один образ OCI с пятью нативными сборками: каждая машина запускает свою |
+| [10b-chrome-android](docs/casts/10b-chrome-android.gif) | вкладки Chrome переезжают с Linux в Chrome на Android и обратно; на телефоне их читают через отладку по Wi-Fi |
 
-Подробнее: [Android](docs/android.md),
+Подробнее: [Android](docs/android.ru.md),
 [раннеры GitHub без секретов](docs/github-oidc.md),
 [накладные расходы агента](docs/overhead.md),
 [кросс-компиляция](docs/cross-compile.md), [стенд](docs/stand.md).

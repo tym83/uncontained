@@ -19,6 +19,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "adb" {
+		os.Exit(adbMain(os.Args[2:]))
+	}
 	var (
 		server      = flag.String("server", "", "API server URL, e.g. https://cp.example.com:6443")
 		token       = flag.String("token", "", "bearer token")
@@ -36,8 +39,12 @@ func main() {
 		insecureReg = flag.String("insecure-registry", "", "comma-separated registries reached over plain HTTP")
 		resync      = flag.Duration("resync", 20*time.Second, "list the machine's Runs this often besides watching them")
 		version     = flag.Bool("version", false, "print the version and exit")
+		chromeVer   = flag.String("android-chrome-version", "", "Android: Chrome's major version from PackageManager (empty: not installed)")
+		adbKeyDir   = flag.String("adb-key-dir", "", "Android: directory with the key paired with Wireless debugging")
+		adbPortFile = flag.String("adb-port-file", "", "Android: file with the current Wireless debugging port")
 	)
 	flag.Parse()
+	agent.AndroidChrome.Version, agent.AndroidChrome.ADBKeyDir, agent.AndroidChrome.ADBPortFile = *chromeVer, *adbKeyDir, *adbPortFile
 	if *insecureReg != "" {
 		agent.InsecureRegistries = strings.Split(*insecureReg, ",")
 	}
