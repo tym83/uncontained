@@ -42,8 +42,15 @@ wireless_debugging_on() {
   adb shell settings put global development_settings_enabled 1
   local p= i
   if [ "$(adb shell settings get global adb_wifi_enabled | tr -d '\r')" != 1 ] || [ -z "$(adb_wifi_port)" ]; then
-    open_wireless_debugging >&2
-    dump > "$E/wireless-debugging-off.xml"
+    # Settings may not list Developer options on the first visit right
+    # after they were turned on.
+    for i in 1 2 3; do
+      open_wireless_debugging >&2 || true
+      dump > "$E/wireless-debugging-off.xml"
+      grep -q 'Use wireless debugging' "$E/wireless-debugging-off.xml" && break
+      cp "$E/ui-last.xml" "$E/wireless-debugging-miss-$i.xml" 2>/dev/null || true
+      sleep 3
+    done
     tap '^Use wireless debugging$' < "$E/wireless-debugging-off.xml" >&2 || true
     sleep 2
     dump > "$E/wireless-debugging-allow.xml"
