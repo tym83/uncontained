@@ -117,8 +117,9 @@ The `chrome` job of `.github/workflows/android.yaml` boots an Android 14
 emulator with Google APIs, which includes Chrome. `hack/android-pairing-test.sh`
 turns on Wireless debugging, reads the pairing code and port from the
 screen and runs the `pkg/adb` tests on the emulator against its real
-adbd: an unpaired key is refused, pairing succeeds, and a command run
-through the new connection reports `uid=2000(shell)`.
+adbd: pairing succeeds, a command run through the new connection reports
+`uid=2000(shell)`, and a stream to Chrome's DevTools socket returns
+Chrome's version.
 `hack/android-chrome-e2e.sh` then pairs the app the same way, passing the
 code it reads from the screen to the app as a user would type it, and
 moves Chrome from headless Chrome on the Linux runner to the emulator and

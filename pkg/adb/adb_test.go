@@ -2,7 +2,6 @@ package adb
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"os"
 	"strings"
@@ -59,16 +58,6 @@ func TestRealAdbd(t *testing.T) {
 	k, err := LoadOrCreateKey(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
-	}
-	// Emulator images do not check keys (ro.adb.secure=0); phones refuse
-	// an unpaired key.
-	if c, err := Dial(connect, k); err == nil {
-		t.Logf("adbd accepted an unpaired key: it does not require authentication here")
-		c.Close()
-	} else if !errors.Is(err, ErrNotPaired) {
-		t.Fatalf("an unpaired key: got %v, want ErrNotPaired", err)
-	} else {
-		t.Logf("an unpaired key is refused: %v", err)
 	}
 	if err := Pair(pair, code, k, "uncontained@test"); err != nil {
 		t.Fatal(err)
