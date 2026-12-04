@@ -64,7 +64,7 @@ class MainActivity : Activity() {
         button("Allow display over other apps") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        button("Re-pair with Wireless debugging") { Pairing.begin(this) }
+        button("Re-pair with Wireless debugging") { Pairing.repair(applicationContext) }
         pairCode = field("Pairing code (or reply to the notification)", "")
         pairPort = field("Pairing port, if not found automatically", "")
         button("Pair") {

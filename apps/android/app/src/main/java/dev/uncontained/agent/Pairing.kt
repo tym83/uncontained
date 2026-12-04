@@ -73,20 +73,40 @@ object Pairing {
     }
 
     /** Starts the helper with an existing pairing (after a reboot, if Wireless debugging is on). */
-    fun startHelper(ctx: Context, connectPort: Int? = null) {
+    fun startHelper(ctx: Context, connectPort: Int? = null): Boolean {
         val cp = connectPort ?: waitPort(ChromeHelper.CONNECT)
         if (cp == null) {
             notify(ctx, "Paired, but Wireless debugging is not reachable. Turn it on and tap Re-pair.", false)
-            return
+            return false
         }
         val (rc, out) = ChromeHelper.startOverAdb(ctx, cp)
-        when {
-            rc == 3 -> notify(ctx, "This phone no longer knows the app's key. Pair again.", true)
-            rc != 0 -> notify(ctx, "Could not start the helper: $out", false)
-            else -> {
-                Thread.sleep(1500)
-                notify(ctx, if (ChromeHelper.probe(ctx) != null) "Chrome access is ready: tabs can now move to and from this phone." else "The helper did not start: $out", false)
-            }
+        if (rc == 3) {
+            notify(ctx, "This phone does not know the app's key yet: enter a pairing code.", true)
+            return false
+        }
+        if (rc != 0) {
+            notify(ctx, "Could not start the helper: $out", false)
+            return false
+        }
+        Thread.sleep(1500)
+        val ok = ChromeHelper.probe(ctx) != null
+        notify(ctx, if (ok) "Chrome access is ready: tabs can now move to and from this phone." else "The helper did not start: $out", false)
+        return ok
+    }
+
+    /**
+     * After a reboot the pairing is still there: try to start the helper
+     * over Wireless debugging first, and ask for a code only if that fails.
+     */
+    fun repair(ctx: Context) {
+        if (!java.io.File(ctx.filesDir, "adb/adbkey").exists()) {
+            begin(ctx)
+            return
+        }
+        ChromeHelper.discover(ctx)
+        thread {
+            notify(ctx, "Starting the Chrome helper over Wireless debugging...", false)
+            if (!startHelper(ctx)) begin(ctx)
         }
     }
 
