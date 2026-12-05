@@ -86,8 +86,8 @@ script busybox $G/unc-conv-busybox:$TAG 42 "[{args: [-c, 'echo \$((6*7)); id']}]
 # The system calls the app's seccomp filter refuses to the programs it
 # starts: hack/sysprobe, copied into the app's files and run as a Program.
 if [ -x "$BIN/sysprobe" ]; then
-  adb push "$BIN/sysprobe" /data/local/tmp/sysprobe >/dev/null
-  adb shell "run-as $PKG sh -c 'cp /data/local/tmp/sysprobe files/sysprobe && chmod 700 files/sysprobe'"
+  adb exec-in run-as $PKG sh -c 'cat > files/sysprobe && chmod 700 files/sysprobe' < "$BIN/sysprobe"
+  adb shell run-as $PKG ls -l files/sysprobe
   cat <<YAML | kubectl apply -f - >/dev/null
 apiVersion: uncontained.dev/v1alpha1
 kind: Program
