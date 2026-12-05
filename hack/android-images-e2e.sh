@@ -95,7 +95,7 @@ spec:
   restartPolicy: Never
   variants: [{command: [/system/bin/sh, -c, 'exec `readlink /proc/$PPID/exe` syscalls']}]
 YAML
-for i in $(seq 60); do case $(kubectl get run syscalls-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
+for i in $(seq 150); do case $(kubectl get run syscalls-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
 kubectl uncontained output syscalls-$M > "$E/syscalls.txt" 2>&1
 grep refused "$E/syscalls.txt" || tail -5 "$E/syscalls.txt"
 
