@@ -106,6 +106,8 @@ p "kubectl uncontained move chrome-0 --to pixel-emulator"
 PAUSE=0 p "on pixel-emulator; sleep 25; kubectl get run chrome-0 -o wide"
 p "kubectl uncontained output chrome-0"
 p "tabs"
+# What the phone saved, for the checks below.
+kubectl get run chrome-0 -o jsonpath='{.status.checkpoint.data}' | base64 -d > "$E/phone-checkpoint.json" 2>/dev/null || true
 dismiss; shot android-chrome-after-move; switcher android-chrome-tabs-after-move
 say "open a tab on the phone by hand, then move Chrome back"
 p "adb shell am start -a android.intent.action.VIEW -d https://go.dev/ --ez create_new_tab true com.android.chrome >/dev/null"
@@ -144,6 +146,12 @@ assert not phone, f"tabs left behind on the phone: {phone}"
 assert len(pages) == len(urls), f"duplicate tabs on the runner: {pages}"
 want = ["cozystack.io", "kubernetes.io/docs/concepts/architecture", "github.com/tym83/uncontained", "go.dev"]
 hist = open(f"{E}/run.yaml").read()
+# Every tab that left the runner must be open, and saved, on the phone.
+phone_saved = json.load(open(f"{E}/phone-checkpoint.json"))
+print("saved on", phone_saved["machine"], [t["url"] for t in phone_saved["tabs"]])
+assert phone_saved["machine"] == "pixel-emulator", "the checkpoint after the move is not the phone's"
+lost = [w for w in want[:3] if not any(w in t["url"] for t in phone_saved["tabs"])]
+assert not lost, f"tabs lost on the way to the phone: {lost}"
 missing = [w for w in want if not any(w in u for u in urls)]
 print("runner tabs:", sorted(urls))
 assert not missing, f"missing tabs after the round trip: {missing}"
