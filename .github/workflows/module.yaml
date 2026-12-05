@@ -63,15 +63,15 @@ jobs:
     - name: record - the core alone
       run: |
         mkdir -p casts
-        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh before' casts/01-core-alone.cast" /dev/null
+        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh before' casts/r7-01-core-alone.cast" /dev/null
     - name: module processes
       run: sudo -E S=/opt/unc deploy/module/stand.sh module regfile
     - name: record - install the module
-      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh install' casts/02-install-module.cast" /dev/null
+      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh install' casts/r7-02-install-module.cast" /dev/null
     - name: finish install
       run: sudo -E S=/opt/unc deploy/module/stand.sh install node addons
     - name: record - workloads
-      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh workload' casts/03-workloads.cast" /dev/null
+      run: sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh workload' casts/r7-03-workloads.cast" /dev/null
     - name: diagnostics
       if: always()
       run: |
@@ -99,7 +99,7 @@ jobs:
     - name: record - remove the module
       if: always()
       run: |
-        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh remove' casts/04-remove-module.cast" /dev/null
+        sudo -E script -qec "asciinema rec --overwrite -q --cols 130 --rows 42 -c 'deploy/module/demo.sh remove' casts/r7-04-remove-module.cast" /dev/null
     - name: gifs
       if: always()
       run: |

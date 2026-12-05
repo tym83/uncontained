@@ -189,12 +189,19 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 			}
 		}
 	}
+	var valid []string
 	for _, pg := range pages {
 		if u, err := url.Parse(pg); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			appCommand("open-url", pg)
-			fmt.Fprintf(s.out, "opened %s\n", pg)
-			time.Sleep(700 * time.Millisecond)
+			valid = append(valid, pg)
 		}
+	}
+	pages = valid
+	for _, pg := range pages {
+		openAndroidTab(pg)
+		fmt.Fprintf(s.out, "opened %s\n", pg)
+	}
+	if helperErr() == nil {
+		ensureAndroidTabs(s.out, pages)
 	}
 	if err := helperErr(); err != nil {
 		fmt.Fprintf(s.out, "no checkpoints from this phone: %v\n", err)
@@ -338,4 +345,72 @@ func closeTabs(c *http.Client, base string, checkpoint []byte) (int, error) {
 		n++
 	}
 	return n, nil
+}
+
+// openAndroidTab opens a page in a new tab: through DevTools when the
+// helper is up, as Chrome then opens exactly one tab per request; else by
+// an intent to Chrome, which may fold intents that come in quick
+// succession into one tab.
+func openAndroidTab(page string) {
+	if helperErr() == nil {
+		req, err := http.NewRequest(http.MethodPut, "http://127.0.0.1/json/new?"+page, nil)
+		if err == nil {
+			if resp, err := devtoolsClient().Do(req); err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return
+				}
+			}
+		}
+	}
+	appCommand("open-url", page)
+	time.Sleep(1500 * time.Millisecond)
+}
+
+// ensureAndroidTabs checks over DevTools that every restored page has a
+// tab and opens the missing ones again, a few times at most.
+func ensureAndroidTabs(out io.Writer, pages []string) {
+	for round := 0; round < 3; round++ {
+		time.Sleep(3 * time.Second)
+		b, err := cdpTabs(devtoolsClient(), "http://127.0.0.1", "", "")
+		if err != nil {
+			return
+		}
+		var st chromeState
+		if json.Unmarshal(b, &st) != nil {
+			return
+		}
+		var missing []string
+		for _, pg := range pages {
+			if !hasTab(st.Tabs, pg) {
+				missing = append(missing, pg)
+			}
+		}
+		if len(missing) == 0 {
+			return
+		}
+		for _, pg := range missing {
+			fmt.Fprintf(out, "opening %s again: no tab has it\n", pg)
+			openAndroidTab(pg)
+		}
+	}
+}
+
+// hasTab tells whether a tab shows the page: the same host and path, so
+// that a trailing slash or a redirect within the site still counts.
+func hasTab(tabs []chromeTab, page string) bool {
+	want, err := url.Parse(page)
+	if err != nil {
+		return false
+	}
+	for _, t := range tabs {
+		got, err := url.Parse(t.URL)
+		if err != nil || got.Host != want.Host {
+			continue
+		}
+		if strings.TrimSuffix(got.Path, "/") == strings.TrimSuffix(want.Path, "/") || want.Path == "" || want.Path == "/" {
+			return true
+		}
+	}
+	return false
 }

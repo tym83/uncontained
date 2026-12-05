@@ -1,4 +1,4 @@
-# Cast 1: the generic control plane has no pods, nodes or services.
+# Cast r1-01-api-resources: the generic control plane has no pods, nodes or services.
 . "$(dirname "$0")/lib.sh"
 say "uncontained-apiserver: the generic control plane of KEP-4080, Kubernetes v1.37.3"
 p "kubectl version 2>/dev/null | grep Server"

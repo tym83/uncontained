@@ -23,7 +23,17 @@ func isolation() string {
 func enterRootfs(cmd *exec.Cmd, iso *podIsolation, volume, wd, hostname string) (func(), error) {
 	rootfs := iso.Rootfs
 	var mounted []string
+	// jail(8) creates the jail persistent and clears persist only after
+	// the command has started; when the agent stops jail(8) itself, the jail
+	// outlives the Run with no processes in it. Removing it by name also
+	// kills whatever still runs there.
+	removeJail := func() {
+		if iso.Jail != "" {
+			_ = exec.Command("/usr/sbin/jail", "-r", iso.Jail).Run()
+		}
+	}
 	cleanup := func() {
+		removeJail()
 		for i := len(mounted) - 1; i >= 0; i-- {
 			_ = exec.Command("/sbin/umount", "-f", mounted[i]).Run()
 		}
@@ -40,6 +50,7 @@ func enterRootfs(cmd *exec.Cmd, iso *podIsolation, volume, wd, hostname string) 
 		mounted = append(mounted, dst)
 		return nil
 	}
+	removeJail() // left over from a crash
 	dev := filepath.Join(rootfs, "dev")
 	if err := mount("-t", "devfs", "devfs", dev); err != nil {
 		return nil, err

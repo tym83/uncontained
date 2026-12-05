@@ -77,7 +77,7 @@ a Debian 13 VM that builds. On each of the four systems
 started, created its certificates and etcd, answered `readyz` and accepted
 an agent on the same machine; the control plane on FreeBSD then took agents
 from OpenBSD, NetBSD, illumos and Linux, and a Program ran on all five
-(cast [`11-apiserver-everywhere`](casts/11-apiserver-everywhere.gif)).
+(cast [`p-01-apiserver-everywhere`](casts/p-01-apiserver-everywhere.gif)).
 
 ## Tests of the storage layer
 

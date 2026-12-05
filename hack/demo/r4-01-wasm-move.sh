@@ -1,4 +1,4 @@
-# Cast 5: one wasm job hops between operating systems and keeps counting
+# Cast r4-01-wasm-move: one wasm job hops between operating systems and keeps counting
 # from its last checkpoint (application-level state, not process migration).
 . "$(dirname "$0")/lib.sh"
 out() { kubectl uncontained output primes-0 | tail -${1:-3}; }

@@ -86,19 +86,70 @@ NAT и раннеры GitHub с Windows и macOS. Для каждой запис
 [docs/casts](docs/casts) лежат файл `.cast`, анимация `.gif` и текстовый
 вывод.
 
-| Запись | Что в ней показано |
+Все записи с описанием в одну строку: [docs/casts](docs/casts/README.ru.md).
+
+#### Всё сразу
+
+| Запись | Что доказывает |
 |---|---|
-| [01-api-resources](docs/casts/01-api-resources.gif) | generic control plane: нет ни подов, ни нод, зато есть три новых вида ресурсов |
-| [02-machines](docs/casts/02-machines.gif) | девять машин на восьми операционных системах в одной таблице |
-| [03-hello](docs/casts/03-hello.gif) | одна программа, и отвечает каждая ОС |
-| [04-gc](docs/casts/04-gc.gif) | после удаления программы сборщик мусора удаляет её Run, а агенты останавливают процессы |
-| [05-wasm-move](docs/casts/05-wasm-move.gif) | задача на WebAssembly переезжает с Plan 9 на Windows, затем на macOS и illumos и продолжает счёт с того же места |
-| [06-reschedule](docs/casts/06-reschedule.gif) | MacBook отключается, и его Run переезжает на FreeBSD, восстановив состояние |
-| [07-platforms](docs/casts/07-platforms.gif) | там, где есть нативная сборка, запускается она, на остальных машинах — сборка под WebAssembly |
-| [08-cross](docs/casts/08-cross.gif) | агент собирается под 12 платформ; видно, на чём останавливается сборка API-сервера |
-| [09-chrome](docs/casts/09-chrome.gif) | Chrome переезжает с macOS на Windows вместе с открытыми вкладками |
-| [10-image](docs/casts/10-image.gif) | один образ OCI с пятью нативными сборками: каждая машина запускает свою |
-| [10b-chrome-android](docs/casts/10b-chrome-android.gif) | вкладки Chrome переезжают с Linux в Chrome на Android и обратно; на телефоне их читают через отладку по Wi-Fi |
+| [00-everything](docs/casts/00-everything.gif) | один стенд, одна запись: ядро без модулей, установка модуля контейнеров и провайдера нод, машины на десяти системах, один Deployment на семи из них, exec в jail и в зону, переезд контейнера и Chrome, удаление модуля при работающих программах |
+
+#### Ступень 1: generic core
+
+| Запись | Что доказывает |
+|---|---|
+| [r1-01-api-resources](docs/casts/r1-01-api-resources.gif) | generic control plane обслуживает Machine, Program и Run, а подов, нод и сервисов в нём нет |
+| [r1-02-gc](docs/casts/r1-02-gc.gif) | штатный сборщик мусора ядра удаляет Run удалённой программы, а агенты останавливают процессы |
+
+#### Ступень 3: любая ОС становится машиной
+
+| Запись | Что доказывает |
+|---|---|
+| [r3-01-machines](docs/casts/r3-01-machines.gif) | один и тот же агент подключает к управляющему слою девять машин на восьми операционных системах |
+| [r3-02-hello](docs/casts/r3-02-hello.gif) | один kubectl apply запускает одну и ту же задачу на каждой ОС |
+| [r3-03-platforms](docs/casts/r3-03-platforms.gif) | каждая машина получает лучшую сборку из тех, что может запустить: нативную, если она есть, иначе WebAssembly |
+| [r3-04-cross-compile](docs/casts/r3-04-cross-compile.gif) | агент собирается под двенадцать платформ, а по журналу видно, где останавливается сборка штатного API-сервера |
+
+#### Ступень 4: нагрузка переезжает
+
+| Запись | Что доказывает |
+|---|---|
+| [r4-01-wasm-move](docs/casts/r4-01-wasm-move.gif) | задача на WebAssembly переезжает с Plan 9 на Windows, macOS и illumos и продолжает счёт с контрольной точки |
+| [r4-02-reschedule](docs/casts/r4-02-reschedule.gif) | когда ноутбук пропадает, контроллер переносит его Run на FreeBSD, и тот продолжает с последней контрольной точки |
+
+#### Ступень 5: единица работы — приложение
+
+| Запись | Что доказывает |
+|---|---|
+| [r5-01-chrome](docs/casts/r5-01-chrome.gif) | Google Chrome становится программой, состояние которой — открытые вкладки, и вкладки переезжают с macOS на Windows |
+| [r5-02-chrome-android](docs/casts/r5-02-chrome-android.gif) | вкладки переезжают с Linux в Chrome на Android и обратно; на телефоне их читают через отладку по Wi-Fi |
+
+#### Ступень 6: контейнеры — возможность каждой ОС
+
+| Запись | Что доказывает |
+|---|---|
+| [r6-01-image](docs/casts/r6-01-image.gif) | один индекс образов OCI с нативными вариантами: каждая машина скачивает и запускает вариант для своей ОС |
+| [r6-02-portability-matrix](docs/casts/r6-02-portability-matrix.gif) | один и тот же образ работает на каждой ОС стенда, нативно или как WebAssembly |
+| [r6-03-container-move](docs/casts/r6-03-container-move.gif) | контейнер сохраняет данные своего тома, переезжая с Linux на FreeBSD, Windows и illumos |
+| [r6-04-pods-on-every-os](docs/casts/r6-04-pods-on-every-os.gif) | один образ работает как под на семи системах (containerd на Linux, jail на FreeBSD, процессы на остальных) за одним сервисом |
+| [r6-05-illumos-zones](docs/casts/r6-05-illumos-zones.gif) | поды на illumos работают в неглобальных зонах со своими адресами и ограничениями процессора и памяти |
+
+#### Ступень 7: ядро и съёмный модуль
+
+| Запись | Что доказывает |
+|---|---|
+| [r7-01-core-alone](docs/casts/r7-01-core-alone.gif) | ядро без модулей: ни подов, ни нод, ни сервисов, и мало процессов |
+| [r7-02-install-module](docs/casts/r7-02-install-module.gif) | один kubectl apply устанавливает штатный модуль контейнеров за ядром |
+| [r7-03-workloads](docs/casts/r7-03-workloads.gif) | немодифицированные kubelet, планировщик, менеджер контроллеров и kubectl работают через ядро |
+| [r7-04-remove-module](docs/casts/r7-04-remove-module.gif) | после удаления модуля пропадают поды и сервисы, а ядро и его программы продолжают работать |
+| [r7-05-two-modules](docs/casts/r7-05-two-modules.gif) | две реализации API подов рядом: штатный kubelet и unc-node-provider |
+
+#### Портирование
+
+| Запись | Что доказывает |
+|---|---|
+| [p-01-apiserver-everywhere](docs/casts/p-01-apiserver-everywhere.gif) | управляющий слой со встроенным etcd работает на FreeBSD, OpenBSD, NetBSD и illumos |
+| [p-02-plan9-control-plane](docs/casts/p-02-plan9-control-plane.gif) | управляющий слой работает на 9front, и к нему подключаются агенты Linux и Plan 9 |
 
 Подробнее: [Android](docs/android.ru.md),
 [раннеры GitHub без секретов](docs/github-oidc.md),
