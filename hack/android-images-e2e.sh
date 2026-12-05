@@ -83,6 +83,25 @@ server py-hello $G/unc-py-hello:$TAG 18082 py-hello
 script python $G/unc-conv-python:$TAG 42 "[{args: [-c, 'import platform; print(6*7, platform.libc_ver())']}]"
 script busybox $G/unc-conv-busybox:$TAG 42 "[{args: [-c, 'echo \$((6*7)); id']}]"
 
+# When a glibc program dies of SIGSYS, the system call the app's seccomp
+# filter refused: the image's loader under strace, as a Program of the app.
+if ! jq -e 'select(.image=="python") | .ok' "$RESULTS" >/dev/null; then
+  cat <<YAML | kubectl apply -f - >/dev/null
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata: {name: diag}
+spec:
+  selector: {matchLabels: {uncontained.dev/device: phone}}
+  image: $G/unc-conv-python:$TAG
+  platforms: [linux/amd64]
+  restartPolicy: Never
+  variants: [{command: [strace, -f, '\${UNC_ROOTFS}/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2', --library-path, '\${UNC_ROOTFS}/lib/x86_64-linux-gnu:\${UNC_ROOTFS}/usr/lib/x86_64-linux-gnu:\${UNC_ROOTFS}/usr/local/lib', '\${UNC_ROOTFS}/usr/local/bin/python3', -c, 'print(42)']}]
+YAML
+  for i in $(seq 60); do case $(kubectl get run diag-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
+  kubectl uncontained output diag-$M > "$E/diag-strace.txt" 2>&1
+  tail -25 "$E/diag-strace.txt"
+fi
+
 # The cast: one Program again, seen from kubectl.
 cat > "$W/demo.sh" <<DEMO
 set -x
