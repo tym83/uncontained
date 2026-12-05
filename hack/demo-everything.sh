@@ -23,7 +23,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 S=${S:-/opt/unc-x}
-export PATH=$S/bin:${BIN:-$S/ours}:$PATH KUBECONFIG=${KUBECONFIG:-$S/admin.kubeconfig}
+export PATH=$S/bin:${BIN:-$S/ours}:/usr/local/sbin:/usr/sbin:/sbin:$PATH KUBECONFIG=${KUBECONFIG:-$S/admin.kubeconfig}
 HELLO=${HELLO:-ghcr.io/tym83/unc-hello:sha-dc4a095}
 PROVIDER=${PROVIDER:-unc-hero-provider}
 LINUX=${LINUX:-x-linux} FREEBSD=${FREEBSD:-x-freebsd} ILLUMOS=${ILLUMOS:-z-omnios}
@@ -38,10 +38,13 @@ prep() {
   kubectl delete pod --all --wait=false >/dev/null 2>&1
   sleep 20
   systemctl stop "$PROVIDER" 2>/dev/null
-  "$HERE/deploy/module/stand.sh" remove >/dev/null 2>&1
-  # The module's processes run, unregistered: to the API the core is alone.
-  "$HERE/deploy/module/stand.sh" module >/dev/null 2>&1
   kubectl delete nodes --all --wait=false >/dev/null 2>&1 || true
+  "$HERE/deploy/module/stand.sh" remove >/dev/null 2>&1
+  # The module's processes and the Linux node run, unregistered: to the API
+  # the core is alone.
+  "$HERE/deploy/module/stand.sh" module >/dev/null 2>&1
+  # No kubeconfig: the node step would wait for a Node the core cannot serve yet.
+  KUBECONFIG=/nonexistent "$HERE/deploy/module/stand.sh" node >/dev/null 2>&1
   kubectl get resourcedelegations 2>&1 | head -2
 }
 
@@ -66,9 +69,9 @@ play() {
   p "kubectl get pods"
 
   say "2. Install the container module: one apply registers the stock kube-apiserver behind the core"
-  p "kubectl apply -f $S/module-registration.yaml | head -3; sleep 10"
+  p "kubectl apply -f $S/module-registration.yaml | sed -n 1,3p; sleep 10"
   p "kubectl get resourcedelegations; kubectl api-resources --api-group='' | wc -l"
-  say "   and the second module, unc-node-provider: every Machine becomes a Node"
+  say "   and the second module, unc-node-provider: every Machine not on Linux becomes a Node (Linux keeps the stock kubelet)"
   p "systemctl start $PROVIDER; sleep 15; kubectl get nodes -L kubernetes.io/os,uncontained.dev/isolation"
 
   say "3. Machines on every OS, each running the same agent"
@@ -88,11 +91,13 @@ spec:
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/os, operator: In, values: [$(echo $OSES | tr ' ' ,)]}]}]
+            nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/os, operator: In, values: [$(echo $OSES | tr ' ' ,)]}, {key: kubernetes.io/hostname, operator: NotIn, values: [$PHONE]}]}]
       topologySpreadConstraints:
       - {maxSkew: 1, topologyKey: kubernetes.io/os, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: hello}}}
       containers: [{name: hello, image: $HELLO, args: [-access-log], ports: [{containerPort: 8080}]}]
 YAML
+  # The emulator's Node says linux too; its app sandbox cannot exec files
+  # from the app's data directory, so the Deployment keeps off it.
   p "grep -A1 -E 'replicas|topologyKey|image' /tmp/hello-deploy.yaml | grep -v '^--'"
   PAUSE=0 p "kubectl apply -f /tmp/hello-deploy.yaml; kubectl rollout status deploy/hello --timeout=300s >/dev/null; kubectl get pods -o wide | cut -c1-120"
   say "   a Service over the Pods the Linux host routes to"
@@ -134,7 +139,7 @@ spec:
   state: {adapter: chrome-cdp, intervalSeconds: 10}
 YAML
   p "kubectl apply -f /tmp/chrome.yaml; kubectl uncontained move chrome-0 --to $MAC >/dev/null 2>&1; on chrome-0 $MAC; sleep 25; tabs"
-  p "kubectl uncontained move chrome-0 --to $PHONE; on chrome-0 $PHONE; sleep 30; kubectl uncontained output chrome-0 | grep -E 'restoring|opened'; tabs"
+  p "kubectl uncontained move chrome-0 --to $PHONE; on chrome-0 $PHONE; sleep 50; kubectl uncontained output chrome-0 | grep -E 'restoring|opened'; tabs"
   p "kubectl uncontained move chrome-0 --to $MAC; on chrome-0 $MAC; sleep 25; tabs"
 
   say "7. Remove the container module: Pods and Nodes are gone, the core and its Programs keep running"
