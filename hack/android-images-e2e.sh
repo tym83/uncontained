@@ -19,10 +19,6 @@ export PATH=$BIN:$PATH
 export KUBECONFIG=$W/data/admin.kubeconfig
 for i in $(seq 1 120); do [ -f "$KUBECONFIG" ] && kubectl get ns uncontained-system >/dev/null 2>&1 && break; sleep 1; done
 
-# Setup only: log the system calls the seccomp filter of apps refuses
-# (type=1326 records), so that a program killed by SIGSYS names its call.
-adb root >/dev/null 2>&1 && adb wait-for-device && sleep 3
-adb shell 'cat /proc/sys/kernel/seccomp/actions_logged; echo "kill_process kill_thread trap errno user_notif trace log" > /proc/sys/kernel/seccomp/actions_logged' || true
 adb install -r "$APK" || exit 1
 adb shell dumpsys package $PKG | grep -m1 targetSdk
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -87,9 +83,24 @@ server py-hello $G/unc-py-hello:$TAG 18082 py-hello
 script python $G/unc-conv-python:$TAG 42 "[{args: [-c, 'import platform; print(6*7, platform.libc_ver())']}]"
 script busybox $G/unc-conv-busybox:$TAG 42 "[{args: [-c, 'echo \$((6*7)); id']}]"
 
-# The system calls the app's seccomp filter refused (syscall=N, x86_64 numbers)
-{ adb shell dmesg; adb logcat -d -b all; } 2>/dev/null | grep -E 'type=1326|seccomp' | grep -v minijail > "$E/seccomp.txt" || true
-grep -o 'syscall=[0-9]*' "$E/seccomp.txt" | sort | uniq -c || true
+# The system calls the app's seccomp filter refuses to the programs it
+# starts: hack/sysprobe, copied into the app's files and run as a Program.
+if [ -x "$BIN/sysprobe" ]; then
+  adb push "$BIN/sysprobe" /data/local/tmp/sysprobe >/dev/null
+  adb shell "run-as $PKG sh -c 'cp /data/local/tmp/sysprobe files/sysprobe && chmod 700 files/sysprobe'"
+  cat <<YAML | kubectl apply -f - >/dev/null
+apiVersion: uncontained.dev/v1alpha1
+kind: Program
+metadata: {name: sysprobe}
+spec:
+  selector: {matchLabels: {uncontained.dev/device: phone}}
+  restartPolicy: Never
+  variants: [{command: [/data/user/0/$PKG/files/sysprobe]}]
+YAML
+  for i in $(seq 60); do case $(kubectl get run sysprobe-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
+  kubectl uncontained output sysprobe-$M > "$E/sysprobe.txt" 2>&1
+  grep refused "$E/sysprobe.txt" || tail -5 "$E/sysprobe.txt"
+fi
 
 # The cast: one Program again, seen from kubectl.
 cat > "$W/demo.sh" <<DEMO
