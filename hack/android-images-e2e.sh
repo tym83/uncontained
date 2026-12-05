@@ -105,6 +105,9 @@ DEMO
 asciinema rec -q --overwrite -c "bash $W/demo.sh" "$E/15-android-apk-images.cast" || true
 adb exec-out screencap -p > "$E/android-apk.png" || true
 adb shell run-as $PKG cat files/agent.log > "$E/agent.log" 2>/dev/null || adb logcat -d -s uncontained-agent:V > "$E/agent.log"
+# seccomp and SELinux denials of the app's processes, if any
+adb logcat -d | grep -iE 'audit|seccomp|SIGSYS|avc: denied' > "$E/logcat-denials.txt" || true
+adb shell dmesg 2>/dev/null | grep -iE 'audit|seccomp' >> "$E/logcat-denials.txt" || true
 jq -r '"\(.image)\t\(.ok)\t\(.detail[0:200])"' "$RESULTS"
 # unc-hello is the floor: if a static binary does not run, the app cannot exec
 jq -e 'select(.image=="unc-hello") | .ok' "$RESULTS" >/dev/null
