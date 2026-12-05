@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/wait"
+
 	"github.com/tym83/uncontained/pkg/adb"
 	api "github.com/tym83/uncontained/pkg/api/v1alpha1"
 )
@@ -196,10 +198,7 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 		}
 	}
 	pages = valid
-	for _, pg := range pages {
-		openAndroidTab(pg)
-		fmt.Fprintf(s.out, "opened %s\n", pg)
-	}
+	openAndroidTabs(s.out, pages, "opened %s\n")
 	if helperErr() == nil {
 		ensureAndroidTabs(s.out, pages)
 	}
@@ -347,53 +346,75 @@ func closeTabs(c *http.Client, base string, checkpoint []byte) (int, error) {
 	return n, nil
 }
 
-// openAndroidTab opens a page in a new tab: through DevTools when the
-// helper is up, as Chrome then opens exactly one tab per request; else by
-// an intent to Chrome, which may fold intents that come in quick
-// succession into one tab.
-func openAndroidTab(page string) {
-	if helperErr() == nil {
-		req, err := http.NewRequest(http.MethodPut, "http://127.0.0.1/json/new?"+page, nil)
-		if err == nil {
-			if resp, err := devtoolsClient().Do(req); err == nil {
-				resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					return
-				}
+// openAndroidTabs opens each page in a new tab: through DevTools when
+// the helper is up, as Chrome then opens exactly one tab per request; else
+// by intents to Chrome, spaced out, since Chrome may fold intents that come
+// in quick succession into one tab.
+func openAndroidTabs(out io.Writer, pages []string, format string) {
+	tick := time.NewTicker(1500 * time.Millisecond)
+	defer tick.Stop()
+	for i, pg := range pages {
+		if !openTabDevTools(pg) {
+			if i > 0 {
+				<-tick.C
 			}
+			appCommand("open-url", pg)
 		}
+		fmt.Fprintf(out, format, pg)
 	}
-	appCommand("open-url", page)
-	time.Sleep(1500 * time.Millisecond)
+}
+
+// openTabDevTools opens a page with PUT /json/new; false when DevTools is
+// out of reach or refuses.
+func openTabDevTools(page string) bool {
+	if helperErr() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://127.0.0.1/json/new?"+page, nil)
+	if err != nil {
+		return false
+	}
+	resp, err := devtoolsClient().Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 // ensureAndroidTabs checks over DevTools that every restored page has a
-// tab and opens the missing ones again, a few times at most.
+// tab and opens the missing ones again, for a few rounds at most.
 func ensureAndroidTabs(out io.Writer, pages []string) {
-	for round := 0; round < 3; round++ {
-		time.Sleep(3 * time.Second)
-		b, err := cdpTabs(devtoolsClient(), "http://127.0.0.1", "", "")
-		if err != nil {
-			return
-		}
-		var st chromeState
-		if json.Unmarshal(b, &st) != nil {
-			return
-		}
-		var missing []string
-		for _, pg := range pages {
-			if !hasTab(st.Tabs, pg) {
-				missing = append(missing, pg)
+	_ = wait.PollUntilContextTimeout(context.Background(), 3*time.Second, 10*time.Second, false,
+		func(context.Context) (bool, error) {
+			missing, err := missingTabs(pages)
+			if err != nil || len(missing) == 0 {
+				return true, nil //nolint:nilerr // without DevTools there is nothing to check
 			}
-		}
-		if len(missing) == 0 {
-			return
-		}
-		for _, pg := range missing {
-			fmt.Fprintf(out, "opening %s again: no tab has it\n", pg)
-			openAndroidTab(pg)
+			openAndroidTabs(out, missing, "opening %s again: no tab has it\n")
+			return false, nil
+		})
+}
+
+// missingTabs lists the pages no tab shows.
+func missingTabs(pages []string) ([]string, error) {
+	b, err := cdpTabs(devtoolsClient(), "http://127.0.0.1", "", "")
+	if err != nil {
+		return nil, err
+	}
+	var st chromeState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, pg := range pages {
+		if !hasTab(st.Tabs, pg) {
+			missing = append(missing, pg)
 		}
 	}
+	return missing, nil
 }
 
 // hasTab tells whether a tab shows the page: the same host and path, so

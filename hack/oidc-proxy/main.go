@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 func main() {
@@ -26,16 +27,18 @@ func main() {
 	if err != nil || u.Host == "" || *tokenFile == "" {
 		log.Fatal("need -target URL and -token-file")
 	}
-	p := httputil.NewSingleHostReverseProxy(u)
-	p.FlushInterval = -1 // watches stream
-	inner := p.Director
-	p.Director = func(r *http.Request) {
-		inner(r)
-		r.Host = u.Host
-		if b, err := os.ReadFile(*tokenFile); err == nil {
-			r.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(b)))
-		}
+	p := &httputil.ReverseProxy{
+		FlushInterval: -1, // watches stream
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(u)
+			r.Out.Host = u.Host
+			if b, err := os.ReadFile(*tokenFile); err == nil {
+				r.Out.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(b)))
+			}
+		},
 	}
+	// No write timeout: watches stay open for as long as the client wants.
+	srv := &http.Server{Addr: *listen, Handler: p, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	log.Printf("forwarding %s to %s", *listen, u)
-	log.Fatal(http.ListenAndServe(*listen, p))
+	log.Fatal(srv.ListenAndServe())
 }
