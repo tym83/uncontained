@@ -52,6 +52,16 @@ func enterRootfs(cmd *exec.Cmd, iso *podIsolation, volume, wd, _ string) (func()
 			return nil, &os.PathError{Op: "mount", Path: dst, Err: err}
 		}
 		done = append(done, dst)
+		// A bind of a shared mount (systemd makes / shared) joins the host's
+		// peer group: unmounting the copy would then unmount the host's own
+		// /dev/pts. As a slave the copy still sees the host's mounts, and
+		// its unmounts stay inside the rootfs.
+		if m.flags&syscall.MS_BIND != 0 {
+			if err := syscall.Mount("", dst, "", syscall.MS_REC|syscall.MS_SLAVE, ""); err != nil {
+				cleanup()
+				return nil, &os.PathError{Op: "make-rslave", Path: dst, Err: err}
+			}
+		}
 	}
 	for _, f := range []string{"/etc/resolv.conf", "/etc/hosts"} {
 		if b, err := os.ReadFile(f); err == nil {
