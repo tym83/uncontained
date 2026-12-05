@@ -19,6 +19,10 @@ export PATH=$BIN:$PATH
 export KUBECONFIG=$W/data/admin.kubeconfig
 for i in $(seq 1 120); do [ -f "$KUBECONFIG" ] && kubectl get ns uncontained-system >/dev/null 2>&1 && break; sleep 1; done
 
+# Setup only: log the system calls the seccomp filter of apps refuses
+# (type=1326 records), so that a program killed by SIGSYS names its call.
+adb root >/dev/null 2>&1 && adb wait-for-device && sleep 3
+adb shell 'cat /proc/sys/kernel/seccomp/actions_logged; echo "kill_process kill_thread trap errno user_notif trace log" > /proc/sys/kernel/seccomp/actions_logged' || true
 adb install -r "$APK" || exit 1
 adb shell dumpsys package $PKG | grep -m1 targetSdk
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS || true
@@ -83,24 +87,9 @@ server py-hello $G/unc-py-hello:$TAG 18082 py-hello
 script python $G/unc-conv-python:$TAG 42 "[{args: [-c, 'import platform; print(6*7, platform.libc_ver())']}]"
 script busybox $G/unc-conv-busybox:$TAG 42 "[{args: [-c, 'echo \$((6*7)); id']}]"
 
-# When a glibc program dies of SIGSYS, the system call the app's seccomp
-# filter refused: the image's loader under strace, as a Program of the app.
-if ! jq -e 'select(.image=="python") | .ok' "$RESULTS" >/dev/null; then
-  cat <<YAML | kubectl apply -f - >/dev/null
-apiVersion: uncontained.dev/v1alpha1
-kind: Program
-metadata: {name: diag}
-spec:
-  selector: {matchLabels: {uncontained.dev/device: phone}}
-  image: $G/unc-conv-python:$TAG
-  platforms: [linux/amd64]
-  restartPolicy: Never
-  variants: [{command: [strace, -f, '\${UNC_ROOTFS}/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2', --library-path, '\${UNC_ROOTFS}/lib/x86_64-linux-gnu:\${UNC_ROOTFS}/usr/lib/x86_64-linux-gnu:\${UNC_ROOTFS}/usr/local/lib', '\${UNC_ROOTFS}/usr/local/bin/python3', -c, 'print(42)']}]
-YAML
-  for i in $(seq 60); do case $(kubectl get run diag-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
-  kubectl uncontained output diag-$M > "$E/diag-strace.txt" 2>&1
-  tail -25 "$E/diag-strace.txt"
-fi
+# The system calls the app's seccomp filter refused (syscall=N, x86_64 numbers)
+{ adb shell dmesg; adb logcat -d -b all; } 2>/dev/null | grep -E 'type=1326|seccomp' | grep -v minijail > "$E/seccomp.txt" || true
+grep -o 'syscall=[0-9]*' "$E/seccomp.txt" | sort | uniq -c || true
 
 # The cast: one Program again, seen from kubectl.
 cat > "$W/demo.sh" <<DEMO
