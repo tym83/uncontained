@@ -77,13 +77,13 @@ play() {
   say "3. Machines on every OS, each running the same agent"
   p "kubectl get machines -o custom-columns=MACHINE:.metadata.name,OS:.status.os,ARCH:.status.arch,READY:.status.conditions[0].status,VERSION:.status.osVersion | cut -c1-110"
 
-  say "4. One Deployment, one Pod per OS: the stock scheduler spreads it over seven systems"
+  say "4. One Deployment, one Pod per machine: the stock scheduler spreads it over eight systems"
   cat > /tmp/hello-deploy.yaml <<YAML
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: hello}
 spec:
-  replicas: 7
+  replicas: 9
   selector: {matchLabels: {app: hello}}
   template:
     metadata: {labels: {app: hello}}
@@ -91,17 +91,17 @@ spec:
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/os, operator: In, values: [$(echo $OSES | tr ' ' ,)]}, {key: kubernetes.io/hostname, operator: NotIn, values: [$PHONE]}]}]
+            nodeSelectorTerms: [{matchExpressions: [{key: kubernetes.io/os, operator: In, values: [$(echo $OSES | tr ' ' ,)]}]}]
       topologySpreadConstraints:
-      - {maxSkew: 1, topologyKey: kubernetes.io/os, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: hello}}}
+      - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: hello}}}
       containers: [{name: hello, image: $HELLO, args: [-access-log], ports: [{containerPort: 8080}]}]
 YAML
-  # The emulator's Node says linux too; its app sandbox cannot exec files
-  # from the app's data directory, so the Deployment keeps off it.
+  # Nine machines take images: the Linux node, the emulator (its Node says
+  # linux too), the three BSDs, both illumos VMs, macOS and Windows.
   p "grep -A1 -E 'replicas|topologyKey|image' /tmp/hello-deploy.yaml | grep -v '^--'"
   PAUSE=0 p "kubectl apply -f /tmp/hello-deploy.yaml; kubectl rollout status deploy/hello --timeout=300s >/dev/null; kubectl get pods -o wide | cut -c1-120"
   say "   a Service over the Pods the Linux host routes to"
-  p "for n in \$(kubectl get pods -l app=hello -o jsonpath='{.items[*].spec.nodeName}'); do case \$n in $MAC|$WINDOWS) ;; *) kubectl label pod \$(podon \$n) route=lan >/dev/null;; esac; done; kubectl expose deploy hello --port 80 --target-port 8080 --selector app=hello,route=lan"
+  p "for n in \$(kubectl get pods -l app=hello -o jsonpath='{.items[*].spec.nodeName}'); do case \$n in $MAC|$WINDOWS|$PHONE) ;; *) kubectl label pod \$(podon \$n) route=lan >/dev/null;; esac; done; kubectl expose deploy hello --port 80 --target-port 8080 --selector app=hello,route=lan"
   p "IP=\$(kubectl get svc hello -o jsonpath={.spec.clusterIP}); for i in \$(seq 30); do curl -s -m 2 \$IP | cut -d' ' -f3,5-; done | sort | uniq -c"
   say "   exec into a FreeBSD jail and an illumos zone"
   p "kubectl exec \$(podon $FREEBSD) -- /unc-hello -once; kubectl exec -it \$(podon $FREEBSD) -- /unc-hello -tty"
