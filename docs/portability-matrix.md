@@ -30,30 +30,42 @@ names the one that was used.
   started through the glibc loader of the image itself, with the image's
   libraries.
 
+Android has two columns, because the agent can run there in two ways. In
+`adb shell` it runs as the shell user, which a developer gets over USB or
+Wireless debugging. In the app (the APK, see [android.md](android.md)) it
+runs as the app's own user, which is how it runs on a phone that has only
+joined a control plane, and the programs it starts inherit the app's
+SELinux domain and seccomp filter.
+
 ## The matrix
 
-| image | Linux (Debian 13) | FreeBSD 15.0 | OpenBSD 8.0 | NetBSD 10.1 | illumos (OmniOS r151060) | 9front | macOS 26 (arm64) | Windows Server 2022 | Android 14 (emulator) |
-|---|---|---|---|---|---|---|---|---|---|
-| unc-hello (Go) | chroot | native | native | native | native | native | native | native | native |
-| Caddy (Go) | chroot | native | native | native | native | variant built, not run | native | native | native |
-| py-hello (Python) | chroot | native | native | native | native | impossible (1) | native | native | loader |
-| redis | chroot | blink | blink | fails (2) | blink | impossible (3) | fails (4) | fails (5) | impossible (6) |
-| nginx | chroot | blink (7) | blink (7) | fails (2) | blink (7) | impossible (3) | fails (4) | fails (5) | impossible (6) |
-| python:3.13-slim | chroot | blink | blink | blink | blink | impossible (3) | interpreter | interpreter | loader |
-| node | chroot | fails (8) | fails (8) | fails (8) | fails (8) | impossible (3) | interpreter | interpreter | impossible (6) |
-| busybox | chroot | blink | blink | blink | blink | impossible (3) | blink | fails (5) | loader |
+| image | Linux (Debian 13) | FreeBSD 15.0 | OpenBSD 8.0 | NetBSD 10.1 | illumos (OmniOS r151060) | 9front | macOS 26 (arm64) | Windows Server 2022 | Android 14, adb shell (emulator) | Android 14, app (emulator) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unc-hello (Go) | chroot | native | native | native | native | native | native | native | native | native |
+| Caddy (Go) | chroot | native | native | native | native | variant built, not run | native | native | native | native |
+| py-hello (Python) | chroot | native | native | native | native | impossible (1) | native | native | loader | fails (9) |
+| redis | chroot | blink | blink | fails (2) | blink | impossible (3) | fails (4) | fails (5) | impossible (6) | impossible (6) |
+| nginx | chroot | blink (7) | blink (7) | fails (2) | blink (7) | impossible (3) | fails (4) | fails (5) | impossible (6) | impossible (6) |
+| python:3.13-slim | chroot | blink | blink | blink | blink | impossible (3) | interpreter | interpreter | loader | fails (9) |
+| node | chroot | fails (8) | fails (8) | fails (8) | fails (8) | impossible (3) | interpreter | interpreter | impossible (6) | impossible (6) |
+| busybox | chroot | blink | blink | blink | blink | impossible (3) | blink | fails (5) | loader | fails (9) |
 
 Linux, FreeBSD, OpenBSD and illumos are virtual machines of the stand in the
 workshop cluster, each running the agent; the checks went through Programs, so
 the controller placed each image and the agent pulled the variant for its own
 system ([`hack/stand/img-matrix.sh`](../hack/stand/img-matrix.sh)). macOS,
-Windows, NetBSD and Android run in GitHub Actions, where the same checks run
+Windows, NetBSD and Android in `adb shell` run in GitHub Actions, where the
+same checks run
 through `unc image run`
 ([`images/scripts/matrix.sh`](../images/scripts/matrix.sh), jobs `matrix`,
 `matrix-netbsd` and `matrix-android` of
-[`convert.yaml`](../.github/workflows/convert.yaml)): a NetBSD guest on the
+[`convert.yaml`](../.github/workflows/convert.yaml)). A NetBSD guest on the
 stand's replicated storage was paused by I/O errors under write load twice, on
-two different nodes, so NetBSD runs in a VM on the runner instead. The 9front
+two different nodes, so NetBSD runs in a VM on the runner instead.
+The app column comes from the `images` job of
+[`android.yaml`](../.github/workflows/android.yaml), which installs the APK,
+joins the emulator to a control plane and starts each image as a Program
+([`hack/android-images-e2e.sh`](../hack/android-images-e2e.sh)). The 9front
 row comes from the stand of the Plan 9 port, where the agent with the image
 driver ran the `plan9/amd64` variant of unc-hello as a process and it answered
 over HTTP ([portability.md](portability.md)).
@@ -89,6 +101,16 @@ The reasons behind the cells that do not work:
 8. Node's V8 crashes under blink: with the `eventfd` patch libuv starts its
    loop, and then the code V8 generates faults with SIGSEGV. On illumos and
    NetBSD libuv stops earlier: its `uv_loop_init` fails.
+9. Android's seccomp filter for apps kills the glibc programs the app starts
+   with SIGSYS ("bad system call"). The filter allows the system calls that
+   bionic, Android's C library, makes, and on x86_64 it refuses `access`,
+   `set_robust_list`, `rseq` and `clone3`, which glibc's loader and its
+   threads make at startup. `adb shell` has no such filter, which is why the
+   same images run there through the loader. Static Go programs avoid these
+   calls, so unc-hello and Caddy run in both columns. The refused calls were
+   listed on the emulator with `uncontained-agent syscalls`, which tries
+   every x86_64 system call in a child process; an arm64 phone, whose system
+   call table has no `access`, was not checked.
 
 ## Moving a container with its state
 
