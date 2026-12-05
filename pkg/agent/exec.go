@@ -49,6 +49,10 @@ func (p *execProcess) Wait() (int, error) {
 	err := p.cmd.Wait()
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
+		if ee.ExitCode() == -1 {
+			// killed by a signal: say which ("signal: bad system call")
+			return -1, ee
+		}
 		return ee.ExitCode(), nil
 	}
 	if err != nil {

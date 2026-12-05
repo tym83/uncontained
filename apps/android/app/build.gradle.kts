@@ -9,7 +9,12 @@ android {
     defaultConfig {
         applicationId = "dev.uncontained.agent"
         minSdk = 26
-        targetSdk = 35
+        // 28, as Termux does: since targetSdk 29 an app may not execute
+        // files it wrote to its own data directory (W^X), and the agent
+        // runs container images as programs unpacked there. Android 14
+        // and 15 install apps with targetSdk 28; compileSdk stays current,
+        // so newer APIs are still used where the device has them.
+        targetSdk = 28
         versionCode = (System.getenv("VERSION_CODE") ?: "1").toInt()
         versionName = System.getenv("VERSION_NAME") ?: "0.1.0-dev"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -36,6 +41,11 @@ android {
         // The agent is an executable shipped as lib*.so: it must be
         // extracted to nativeLibraryDir to be started.
         jniLibs { useLegacyPackaging = true }
+    }
+    lint {
+        // targetSdk 28 is deliberate (see defaultConfig); the app is not
+        // distributed through Google Play.
+        disable += listOf("ExpiredTargetSdkVersion", "OldTargetApi")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

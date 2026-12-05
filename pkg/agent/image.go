@@ -167,7 +167,10 @@ func (imageDriver) Start(ctx context.Context, s *supervisor, spec api.RunSpec, r
 	pi := podIsolation{Kind: iso, Rootfs: rootfs, Env: env, Dir: wd}
 	switch iso {
 	case "process":
-		bin, args := inRootfs(rootfs, argv[0]), argv[1:]
+		// A bare command name is looked up in the image's PATH inside the
+		// rootfs (python:3.13-slim starts "python3"); the host's PATH only
+		// when the image has no such program.
+		bin, args := inRootfs(rootfs, lookInRootfs(rootfs, argv[0], cfg.Env)), argv[1:]
 		if imageOS() == "linux" {
 			bin, args = viaLoader(rootfs, bin, args)
 		}

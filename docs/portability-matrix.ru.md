@@ -30,30 +30,42 @@ uncontained запускает образ контейнера как обычн
   непривилегированного процесса нет, Linux-вариант запускается как процесс
   через загрузчик glibc из самого образа, с библиотеками образа.
 
+У Android две колонки, потому что агент работает там двумя способами. В
+`adb shell` он запускается от пользователя shell, которого разработчик
+получает по USB или через беспроводную отладку. В приложении (APK, см.
+[android.ru.md](android.ru.md)) он работает от собственного пользователя
+приложения: так он работает на телефоне, который только подключён к
+плоскости управления, и запущенные им программы наследуют домен SELinux и
+фильтр seccomp приложения.
+
 ## Матрица
 
-| образ | Linux (Debian 13) | FreeBSD 15.0 | OpenBSD 8.0 | NetBSD 10.1 | illumos (OmniOS r151060) | 9front | macOS 26 (arm64) | Windows Server 2022 | Android 14 (эмулятор) |
-|---|---|---|---|---|---|---|---|---|---|
-| unc-hello (Go) | chroot | native | native | native | native | native | native | native | native |
-| Caddy (Go) | chroot | native | native | native | native | вариант собран, не запускался | native | native | native |
-| py-hello (Python) | chroot | native | native | native | native | невозможно (1) | native | native | loader |
-| redis | chroot | blink | blink | не работает (2) | blink | невозможно (3) | не работает (4) | не работает (5) | невозможно (6) |
-| nginx | chroot | blink (7) | blink (7) | не работает (2) | blink (7) | невозможно (3) | не работает (4) | не работает (5) | невозможно (6) |
-| python:3.13-slim | chroot | blink | blink | blink | blink | невозможно (3) | interpreter | interpreter | loader |
-| node | chroot | не работает (8) | не работает (8) | не работает (8) | не работает (8) | невозможно (3) | interpreter | interpreter | невозможно (6) |
-| busybox | chroot | blink | blink | blink | blink | невозможно (3) | blink | не работает (5) | loader |
+| образ | Linux (Debian 13) | FreeBSD 15.0 | OpenBSD 8.0 | NetBSD 10.1 | illumos (OmniOS r151060) | 9front | macOS 26 (arm64) | Windows Server 2022 | Android 14, adb shell (эмулятор) | Android 14, приложение (эмулятор) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| unc-hello (Go) | chroot | native | native | native | native | native | native | native | native | native |
+| Caddy (Go) | chroot | native | native | native | native | вариант собран, не запускался | native | native | native | native |
+| py-hello (Python) | chroot | native | native | native | native | невозможно (1) | native | native | loader | не работает (9) |
+| redis | chroot | blink | blink | не работает (2) | blink | невозможно (3) | не работает (4) | не работает (5) | невозможно (6) | невозможно (6) |
+| nginx | chroot | blink (7) | blink (7) | не работает (2) | blink (7) | невозможно (3) | не работает (4) | не работает (5) | невозможно (6) | невозможно (6) |
+| python:3.13-slim | chroot | blink | blink | blink | blink | невозможно (3) | interpreter | interpreter | loader | не работает (9) |
+| node | chroot | не работает (8) | не работает (8) | не работает (8) | не работает (8) | невозможно (3) | interpreter | interpreter | невозможно (6) | невозможно (6) |
+| busybox | chroot | blink | blink | blink | blink | невозможно (3) | blink | не работает (5) | loader | не работает (9) |
 
 Linux, FreeBSD, OpenBSD и illumos — виртуальные машины стенда в кластере
 воркшопов, на каждой работает агент. Проверки шли через Program: контроллер
 сам размещал образ, а агент скачивал вариант для своей системы
 ([`hack/stand/img-matrix.sh`](../hack/stand/img-matrix.sh)). macOS, Windows,
-NetBSD и Android проверяются в GitHub Actions теми же проверками через
+NetBSD и Android в `adb shell` проверяются в GitHub Actions теми же проверками через
 `unc image run` ([`images/scripts/matrix.sh`](../images/scripts/matrix.sh),
 задания `matrix`, `matrix-netbsd` и `matrix-android` в
 [`convert.yaml`](../.github/workflows/convert.yaml)). NetBSD вынесен в
 виртуальную машину на раннере, потому что на реплицируемом хранилище стенда
 гостевая NetBSD дважды, на двух разных узлах, останавливалась из-за ошибок
-ввода-вывода под нагрузкой на запись. Строка 9front взята со стенда порта на
+ввода-вывода под нагрузкой на запись. Колонка приложения получена в задании
+`images` из [`android.yaml`](../.github/workflows/android.yaml): оно
+устанавливает APK, подключает эмулятор к плоскости управления и запускает
+каждый образ как Program
+([`hack/android-images-e2e.sh`](../hack/android-images-e2e.sh)). Строка 9front взята со стенда порта на
 Plan 9: там агент с драйвером образов запустил вариант `plan9/amd64` образа
 unc-hello как процесс, и тот ответил по HTTP ([portability.ru.md](portability.ru.md)).
 
@@ -90,6 +102,17 @@ unc-hello как процесс, и тот ответил по HTTP ([portabilit
    событий, после чего код, который генерирует V8, завершается с SIGSEGV. На
    illumos и NetBSD libuv останавливается раньше: у него не проходит
    `uv_loop_init`.
+9. Фильтр seccomp, который Android ставит приложениям, завершает запущенные
+   приложением программы на glibc сигналом SIGSYS («bad system call»).
+   Фильтр пропускает системные вызовы, которые делает bionic, библиотека C
+   в Android, а на x86_64 отклоняет `access`, `set_robust_list`, `rseq` и
+   `clone3`, которые загрузчик glibc и его потоки делают при запуске. В
+   `adb shell` такого фильтра нет, поэтому там те же образы работают через
+   загрузчик. Статические программы на Go этих вызовов не делают, и
+   unc-hello с Caddy работают в обеих колонках. Отклонённые вызовы перечислила
+   на эмуляторе команда `uncontained-agent syscalls`, которая пробует каждый
+   системный вызов x86_64 в отдельном дочернем процессе. На телефоне с arm64,
+   в таблице системных вызовов которого `access` нет, это не проверялось.
 
 ## Переезд контейнера вместе с состоянием
 
