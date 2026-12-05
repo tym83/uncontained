@@ -84,23 +84,20 @@ script python $G/unc-conv-python:$TAG 42 "[{args: [-c, 'import platform; print(6
 script busybox $G/unc-conv-busybox:$TAG 42 "[{args: [-c, 'echo \$((6*7)); id']}]"
 
 # The system calls the app's seccomp filter refuses to the programs it
-# starts: hack/sysprobe, copied into the app's files and run as a Program.
-if [ -x "$BIN/sysprobe" ]; then
-  adb exec-in run-as $PKG sh -c 'cat > files/sysprobe && chmod 700 files/sysprobe' < "$BIN/sysprobe"
-  adb shell run-as $PKG ls -l files/sysprobe
-  cat <<YAML | kubectl apply -f - >/dev/null
+# starts: the agent's own probe, started by a Program through the shell
+# (the agent binary is the shell's parent).
+cat <<'YAML' | kubectl apply -f - >/dev/null
 apiVersion: uncontained.dev/v1alpha1
 kind: Program
-metadata: {name: sysprobe}
+metadata: {name: syscalls}
 spec:
   selector: {matchLabels: {uncontained.dev/device: phone}}
   restartPolicy: Never
-  variants: [{command: [/data/user/0/$PKG/files/sysprobe]}]
+  variants: [{command: [/system/bin/sh, -c, 'exec `readlink /proc/$PPID/exe` syscalls']}]
 YAML
-  for i in $(seq 60); do case $(kubectl get run sysprobe-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
-  kubectl uncontained output sysprobe-$M > "$E/sysprobe.txt" 2>&1
-  grep refused "$E/sysprobe.txt" || tail -5 "$E/sysprobe.txt"
-fi
+for i in $(seq 60); do case $(kubectl get run syscalls-$M -o jsonpath='{.status.phase}' 2>/dev/null) in Succeeded|Failed) break ;; esac; sleep 2; done
+kubectl uncontained output syscalls-$M > "$E/syscalls.txt" 2>&1
+grep refused "$E/syscalls.txt" || tail -5 "$E/syscalls.txt"
 
 # The cast: one Program again, seen from kubectl.
 cat > "$W/demo.sh" <<DEMO

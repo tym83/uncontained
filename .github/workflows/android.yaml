@@ -70,7 +70,6 @@ jobs:
     - name: control plane binaries
       run: |
         mkdir -p out && go build -o out/ ./cmd/uncontained-apiserver ./cmd/kubectl-uncontained
-        GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o out/sysprobe ./hack/sysprobe
     - name: tools
       run: |
         sudo apt-get update -qq && sudo apt-get install -y -qq asciinema >/dev/null

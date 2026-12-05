@@ -22,6 +22,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "adb" {
 		os.Exit(adbMain(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "syscalls" {
+		os.Exit(syscallsMain(os.Args[2:]))
+	}
 	// Inside an illumos zone, zlogin runs the agent binary to enter a
 	// container's filesystem (pkg/agent/zone_illumos.go).
 	if len(os.Args) > 2 && os.Args[1] == "zone-exec" {
