@@ -1,0 +1,84 @@
+# A kuberoot router: its API server is the generic control plane, it runs no pods
+$ kubectl --context router get pods -A
+error: the server doesn't have a resource type "pods"
+
+$ kubepkg --context router install podinfo --yes
+error: podinfo needs workload:container, which this cluster does not provide: it serves no pods and nodes.
+These objects run pods:
+  Deployment podinfo/podinfo
+To provide it: install the container module (kubectl apply its ResourceDelegation and APIServices), or use a cluster that runs pods.
+
+# The uncontained core: the generic control plane, machines that join it, no pods
+$ kubectl --context uncontained get machines
+NAME              OS      ARCH    READY   RTT-MS   AGE
+ip-10-0-138-248   linux   amd64   True    3        39s
+
+$ kubepkg --context uncontained install podinfo --yes
+error: podinfo needs workload:container, which this cluster does not provide: it serves no pods and nodes.
+These objects run pods:
+  Deployment podinfo/podinfo
+To provide it: install the container module (kubectl apply its ResourceDelegation and APIServices), or use a cluster that runs pods.
+
+# A package that requires workload:wasm runs on the machines
+$ kubepkg --context uncontained install hello-wasm --yes
+ACTION   PACKAGE     FROM  TO     REPOSITORY  WHY
+install  hello-wasm  -     1.0.0  main        requested
+  hello-wasm: not rollback-safe: a failed upgrade is fixed forward, not rolled back
+1 packages requested; follow them with "list"
+
+$ kubectl --context uncontained wait packages.kubepkg.dev/hello-wasm --for=condition=Ready --timeout=300s
+package.kubepkg.dev/hello-wasm condition met
+
+$ kubectl --context uncontained -n hello-wasm get runs
+NAME                         PROGRAM      MACHINE           OS      PHASE     AGE
+hello-wasm-ip-10-0-138-248   hello-wasm   ip-10-0-138-248   linux   Running   5s
+
+$ sleep 6; kubectl --context uncontained -n hello-wasm get run hello-wasm-ip-10-0-138-248 -o jsonpath='{range .status.output[*]}{@}{"\n"}{end}' | tail -3
+hello from WebAssembly (wasip1/wasm), greeting 1
+hello from WebAssembly (wasip1/wasm), greeting 2
+hello from WebAssembly (wasip1/wasm), greeting 3
+
+# Install the container module: one kubectl apply
+$ kubectl --context uncontained apply -f /opt/unc/module-registration.yaml
+resourcedelegation.uncontained.dev/containers created
+apiservice.apiregistration.k8s.io/v1.apps created
+apiservice.apiregistration.k8s.io/v2.autoscaling created
+apiservice.apiregistration.k8s.io/v1.autoscaling created
+apiservice.apiregistration.k8s.io/v1.batch created
+apiservice.apiregistration.k8s.io/v1.networking.k8s.io created
+apiservice.apiregistration.k8s.io/v1.policy created
+apiservice.apiregistration.k8s.io/v1.storage.k8s.io created
+apiservice.apiregistration.k8s.io/v1.scheduling.k8s.io created
+apiservice.apiregistration.k8s.io/v1.node.k8s.io created
+apiservice.apiregistration.k8s.io/v1.discovery.k8s.io created
+apiservice.apiregistration.k8s.io/v1.resource.k8s.io created
+apiservice.apiregistration.k8s.io/v1.storagemigration.k8s.io created
+resourcedelegation.uncontained.dev/containers-certificates-k8s-io-v1 created
+
+$ kubectl --context uncontained wait resourcedelegation/containers --for=condition=Available --timeout=120s
+resourcedelegation.uncontained.dev/containers condition met
+
+# The module's node joins: containerd, kubelet and kube-proxy on this host
+$ sudo S=/opt/unc /home/runner/work/kubepkg/kubepkg/uncontained/deploy/module/stand.sh node >/opt/unc/node.log 2>&1 && kubectl --context uncontained get nodes
+NAME              STATUS   ROLES    AGE   VERSION
+ip-10-0-138-248   Ready    <none>   1s    v1.37.3
+
+# The same command now installs podinfo, and its pod runs
+$ kubepkg --context uncontained install podinfo --yes
+ACTION   PACKAGE  FROM  TO     REPOSITORY  WHY
+install  podinfo  -     6.9.2  main        requested
+  podinfo: not rollback-safe: a failed upgrade is fixed forward, not rolled back
+1 packages requested; follow them with "list"
+
+$ kubectl --context uncontained wait packages.kubepkg.dev/podinfo --for=condition=Ready --timeout=600s
+package.kubepkg.dev/podinfo condition met
+
+$ kubectl --context uncontained -n podinfo get pods
+NAME                       READY   STATUS    RESTARTS   AGE
+podinfo-57d57f784c-r85mn   1/1     Running   0          39s
+
+$ kubepkg --context uncontained list
+NAME        VERSION  REVISION  READY  REASON
+hello-wasm  1.0.0    1         True   ReconciliationSucceeded
+podinfo     6.9.2    1         True   ReconciliationSucceeded
+
