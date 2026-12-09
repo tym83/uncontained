@@ -1,0 +1,146 @@
+# 1. The core alone: a generic control plane. Machines, Programs, Runs; no pods
+$ kubectl api-resources --api-group=uncontained.dev; kubectl api-resources | wc -l
+NAME                  SHORTNAMES   APIVERSION                 NAMESPACED   KIND
+machines              mach         uncontained.dev/v1alpha1   false        Machine
+programs              prog         uncontained.dev/v1alpha1   true         Program
+resourcedelegations   rd           uncontained.dev/v1alpha1   false        ResourceDelegation
+runs                               uncontained.dev/v1alpha1   true         Run
+35
+$ kubectl get pods
+error: the server doesn't have a resource type "pods"
+# 2. Install the container module: one apply registers the stock kube-apiserver behind the core
+$ kubectl apply -f /opt/unc-x/module-registration.yaml | sed -n 1,3p; sleep 10
+resourcedelegation.uncontained.dev/containers created
+apiservice.apiregistration.k8s.io/v1.apps created
+apiservice.apiregistration.k8s.io/v2.autoscaling created
+$ kubectl get resourcedelegations; kubectl api-resources --api-group='' | wc -l
+NAME                                SERVICE       RESOURCES                                                                                                                                                                   AVAILABLE   AGE
+containers                          unc-mod-api   ["pods","nodes","services","endpoints","persistentvolumes","persistentvolumeclaims","replicationcontrollers","podtemplates","limitranges","componentstatuses","bindings"]   True        14s
+containers-certificates-k8s-io-v1   unc-mod-api   ["podcertificaterequests"]                                                                                                                                                  True        14s
+18
+#    and the second module, unc-node-provider: every Machine not on Linux becomes a Node (Linux keeps the stock kubelet)
+$ systemctl start unc-hero-provider; sleep 15; kubectl get nodes -L kubernetes.io/os,uncontained.dev/isolation
+NAME                        STATUS     ROLES    AGE   VERSION                          OS        ISOLATION
+gh-macos                    Ready      <none>   15s   uncontained/81d49d9              darwin    process
+gh-windows                  Ready      <none>   15s   uncontained/81d49d9              windows   process
+p9-9front                   Ready      <none>   15s   uncontained/v0.1.0-11-g9a7f66f   plan9     process
+pixel-emulator              Ready      <none>   15s   uncontained/94e6c97              linux     process
+vm-instance-unc-mod-build   NotReady   <none>   32s   v1.37.3                          linux     
+x-freebsd                   Ready      <none>   15s   uncontained/dev                  freebsd   jail
+x-netbsd                    Ready      <none>   15s   uncontained/x-12041918           netbsd    process
+x-omnios                    Ready      <none>   15s   uncontained/x-12041918           illumos   chroot
+x-openbsd                   Ready      <none>   15s   uncontained/x-12041918           openbsd   process
+z-omnios                    Ready      <none>   15s   uncontained/v0.1.0-11-g9a7f66f   illumos   zone
+# 3. Machines on every OS, each running the same agent
+$ kubectl get machines -o custom-columns=MACHINE:.metadata.name,OS:.status.os,ARCH:.status.arch,READY:.status.conditions[0].status,VERSION:.status.osVersion | cut -c1-110
+MACHINE          OS        ARCH    READY   VERSION
+gh-macos         darwin    arm64   True    macOS 26.7.2 (25G332)
+gh-windows       windows   amd64   True    Microsoft Windows [Version 10.0.26100.33828]
+p9-9front        plan9     amd64   True    Plan 9 2000
+pixel-emulator   android   amd64   True    Android 14, sdk_gphone64_x86_64
+x-freebsd        freebsd   amd64   True    FreeBSD 15.0-RELEASE-p14
+x-linux          linux     amd64   True    Debian GNU/Linux 13 (trixie), Linux 6.12.118+deb13-cloud-amd64
+x-netbsd         netbsd    amd64   True    NetBSD 10.1
+x-omnios         illumos   amd64   True    SunOS 5.11 omnios-r151060-513bc64de92
+x-openbsd        openbsd   amd64   True    OpenBSD 8.0
+z-omnios         illumos   amd64   True    SunOS 5.11 omnios-r151060-513bc64de92
+# 4. One Deployment, one Pod per machine: the stock scheduler spreads it over eight systems
+$ grep -A1 -E 'replicas|topologyKey|image' /tmp/hello-deploy.yaml | grep -v '^--'
+  replicas: 9
+  selector: {matchLabels: {app: hello}}
+      - {maxSkew: 1, topologyKey: kubernetes.io/hostname, whenUnsatisfiable: DoNotSchedule, labelSelector: {matchLabels: {app: hello}}}
+      containers: [{name: hello, image: ghcr.io/tym83/unc-hello:sha-dc4a095, args: [-access-log], ports: [{containerPort: 8080}]}]
+$ kubectl apply -f /tmp/hello-deploy.yaml; kubectl rollout status deploy/hello --timeout=300s >/dev/null; kubectl get pods -o wide | cut -c1-120
+deployment.apps/hello created
+NAME                     READY   STATUS    RESTARTS   AGE   IP              NODE                        NOMINATED NODE  
+hello-5b67c7cc48-478ht   1/1     Running   0          30s   10.244.1.111    x-netbsd                    <none>          
+hello-5b67c7cc48-79fb7   1/1     Running   0          30s   10.250.0.2      z-omnios                    <none>          
+hello-5b67c7cc48-7brvk   1/1     Running   0          30s   <none>          pixel-emulator              <none>          
+hello-5b67c7cc48-cj4zs   1/1     Running   0          30s   10.244.1.113    x-omnios                    <none>          
+hello-5b67c7cc48-ftqbz   1/1     Running   0          30s   192.168.64.12   gh-macos                    <none>          
+hello-5b67c7cc48-gtrqs   1/1     Running   0          30s   10.120.0.37     vm-instance-unc-mod-build   <none>          
+hello-5b67c7cc48-l7wmm   1/1     Running   0          30s   10.244.1.114    x-freebsd                   <none>          
+hello-5b67c7cc48-lt59z   1/1     Running   0          30s   10.1.0.111      gh-windows                  <none>          
+hello-5b67c7cc48-wks6z   1/1     Running   0          30s   10.244.1.112    x-openbsd                   <none>          
+#    a Service over the Pods the Linux host routes to
+$ for n in $(kubectl get pods -l app=hello -o jsonpath='{.items[*].spec.nodeName}'); do case $n in gh-macos|gh-windows|pixel-emulator) ;; *) kubectl label pod $(podon $n) route=lan >/dev/null;; esac; done; kubectl expose deploy hello --port 80 --target-port 8080 --selector app=hello,route=lan
+service/hello exposed
+$ IP=$(kubectl get svc hello -o jsonpath={.spec.clusterIP}); for i in $(seq 30); do curl -s -m 2 $IP | cut -d' ' -f3,5-; done | sort | uniq -c
+      6 freebsd/amd64 hello-5b67c7cc48-l7wmm machine=x-freebsd isolation=jail
+      3 illumos/amd64 hello-5b67c7cc48-79fb7 machine=z-omnios isolation=zone
+      4 illumos/amd64 vm-instance-unc-mod-x-omnios machine=x-omnios isolation=chroot
+      3 linux/amd64 hello-5b67c7cc48-gtrqs
+      6 netbsd/amd64 vm-instance-unc-mod-x-netbsd machine=x-netbsd isolation=process
+      8 openbsd/amd64 vm-instance-unc-mod-x-openbsd machine=x-openbsd isolation=process
+#    exec into a FreeBSD jail and an illumos zone
+$ kubectl exec $(podon x-freebsd) -- /unc-hello -once; kubectl exec -it $(podon x-freebsd) -- /unc-hello -tty
+unc-hello dc4a095: freebsd/amd64 on hello-5b67c7cc48-l7wmm machine=x-freebsd isolation=jail
+tty stdin=true stdout=true TERM=xterm freebsd/amd64
+$ kubectl run hello-zone --image=ghcr.io/tym83/unc-hello:sha-dc4a095 --overrides='{"spec":{"nodeName":"z-omnios"}}' -- -access-log >/dev/null; kubectl wait pod hello-zone --for=condition=Ready --timeout=180s >/dev/null
+$ kubectl exec hello-zone -- /unc-hello -once; kubectl get pod hello-zone -o jsonpath='{.status.podIP}{"\n"}'
+unc-hello dc4a095: illumos/amd64 on hello-zone machine=z-omnios isolation=zone
+10.250.0.3
+# 5. A container with its data moves Linux -> FreeBSD -> Windows -> illumos
+$ kubectl apply -f /tmp/counter.yaml; kubectl uncontained move counter-0 --to x-linux >/dev/null 2>&1; on counter-0 x-linux; sleep 20; kubectl uncontained output counter-0 | tail -1
+program.uncontained.dev/counter created
+2026/12/05 09:43:20 count=10 linux/amd64 machine=x-linux
+$ echo count=$(count) saved; kubectl uncontained move counter-0 --to x-freebsd; on counter-0 x-freebsd; sleep 25; kubectl uncontained output counter-0 | tail -1
+count=12 saved
+run/counter-0 moving to x-freebsd
+2026/12/05 09:43:53 count=26 freebsd/amd64 machine=x-freebsd
+$ echo count=$(count) saved; kubectl uncontained move counter-0 --to gh-windows; on counter-0 gh-windows; sleep 25; kubectl uncontained output counter-0 | tail -1
+count=28 saved
+run/counter-0 moving to gh-windows
+2026/12/05 09:44:43 count=41 windows/amd64 machine=gh-windows
+$ echo count=$(count) saved; kubectl uncontained move counter-0 --to z-omnios; on counter-0 z-omnios; sleep 25; kubectl uncontained output counter-0 | tail -1
+count=43 saved
+run/counter-0 moving to z-omnios
+2026/12/05 09:45:38 count=59 illumos/amd64 machine=z-omnios
+$ kubectl get run counter-0 -o jsonpath='{range .status.history[*]}{.os}/{.machine}  ({.reason}){"\n"}{end}'
+linux/x-linux  (placed)
+freebsd/x-freebsd  (moved from x-linux)
+windows/gh-windows  (moved from x-freebsd)
+illumos/z-omnios  (moved from gh-windows)
+# 6. Chrome is a Program too: its tabs move from the macOS runner to the Android emulator and back
+$ kubectl apply -f /tmp/chrome.yaml; kubectl uncontained move chrome-0 --to gh-macos >/dev/null 2>&1; on chrome-0 gh-macos; sleep 25; tabs
+program.uncontained.dev/chrome created
+tabs saved on gh-macos
+   https://github.com/tym83/uncontained
+   https://kubernetes.io/docs/concepts/architecture/
+   https://cozystack.io/
+$ kubectl uncontained move chrome-0 --to pixel-emulator; on chrome-0 pixel-emulator; sleep 50; kubectl uncontained output chrome-0 | grep -E 'restoring|opened'; tabs
+run/chrome-0 moving to pixel-emulator
+restoring 3 tabs saved on gh-macos (darwin)
+opened https://github.com/tym83/uncontained
+opened https://kubernetes.io/docs/concepts/architecture/
+opened https://cozystack.io/
+tabs saved on pixel-emulator
+   https://cozystack.io/
+   https://kubernetes.io/docs/concepts/architecture/
+   https://github.com/tym83/uncontained
+$ kubectl uncontained move chrome-0 --to gh-macos; on chrome-0 gh-macos; sleep 25; tabs
+run/chrome-0 moving to gh-macos
+tabs saved on gh-macos
+   https://github.com/tym83/uncontained
+   https://kubernetes.io/docs/concepts/architecture/
+   https://cozystack.io/
+# 7. Remove the container module: Pods and Nodes are gone, the core and its Programs keep running
+$ systemctl stop unc-hero-provider; /home/debian/src-hero/deploy/module/stand.sh remove >/dev/null 2>&1; kubectl get pods 2>&1 | head -1
+Error from server (NotFound): Unable to list "/v1, Resource=pods": the server could not find the requested resource
+$ sleep 10; kubectl get runs -o custom-columns=RUN:.metadata.name,MACHINE:.status.machine,OS:.status.os,PHASE:.status.phase
+RUN                            MACHINE          OS        PHASE
+chrome-0                       gh-macos         darwin    Running
+counter-0                      z-omnios         illumos   Running
+hello-5b67c7cc48-478ht-hello   x-netbsd         netbsd    Running
+hello-5b67c7cc48-79fb7-hello   z-omnios         illumos   Running
+hello-5b67c7cc48-7brvk-hello   pixel-emulator   android   Running
+hello-5b67c7cc48-cj4zs-hello   x-omnios         illumos   Running
+hello-5b67c7cc48-ftqbz-hello   gh-macos         darwin    Running
+hello-5b67c7cc48-l7wmm-hello   x-freebsd        freebsd   Running
+hello-5b67c7cc48-lt59z-hello   gh-windows       windows   Running
+hello-5b67c7cc48-wks6z-hello   x-openbsd        openbsd   Running
+hello-zone-hello-zone          z-omnios         illumos   Running
+$ kubectl uncontained output counter-0 | tail -1; tabs | head -2
+2026/12/05 09:50:12 count=196 illumos/amd64 machine=z-omnios
+tabs saved on gh-macos
+   https://github.com/tym83/uncontained

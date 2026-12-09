@@ -12,7 +12,8 @@ removable module.
 
 | Cast | What it proves |
 |---|---|
-| [00-everything](00-everything.gif) | one stand, one recording: the core alone, the container module and the node provider installed, machines on ten systems, one Deployment over seven of them, exec into a jail and a zone, a container and Chrome moving, the module removed while Programs keep running |
+| [00-everything](00-everything.gif) | one stand, one recording: the core alone, the container module and the node provider installed, machines on ten systems, one Deployment with a Pod on each of nine machines, eight systems with Android, exec into a jail and a zone, a container and Chrome moving, the module removed while Programs keep running |
+| [00-omnios-zone-console](../img/00-omnios-zone-console.gif) | the OmniOS serial console while that demo runs: the Pod's zone with its own address and unc-hello running inside it |
 
 ### Rung 1: a generic core
 

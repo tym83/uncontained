@@ -1,0 +1,25 @@
+root
+Password: 
+Last login: Fri Dec  4 20:45:03 2026 from 10.244.1.2
+OmniOS r151060  omnios-r151060-513bc64de92      November 2026
+root@vm-instance-unc-mod-z-omnios:~# clear
+root@vm-instance-unc-mod-z-omnios:~# uname -srv
+SunOS 5.11 omnios-r151060-513bc64de92
+root@vm-instance-unc-mod-z-omnios:~# zoneadm list -cv | grep -v template
+  ID NAME             STATUS     PATH                           BRAND    IP    
+   0 global           running    /                              ipkg     shared
+  81 unc-621d76ddfdf7 running    /zones/unc-621d76ddfdf7        sparse   excl  
+root@vm-instance-unc-mod-z-omnios:~# for z in $(zoneadm list | grep unc-); do e
+cho "== zone $z"; zlogin $z ipadm show-addr -p -o addrobj,addr | grep -v lo0; z
+login $z ps -o pid,zone,args -e | grep -v zone-exec | grep -E "PID|unc-hello"; 
+done
+== zone unc-621d76ddfdf7
+uncv621d76ddfdf7x0/_a:10.250.0.2/24
+  PID     ZONE COMMAND
+27479 unc-621d76ddfdf7 /unc-hello -access-log
+root@vm-instance-unc-mod-z-omnios:~# curl -s 10.250.0.2:8080
+unc-hello dc4a095: illumos/amd64 on hello-zone machine=z-omnios isolation=zone
+root@vm-instance-unc-mod-z-omnios:~# exit
+logout
+
+vm-instance-unc-mod-z-omnios console login: 
