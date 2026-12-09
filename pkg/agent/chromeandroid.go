@@ -124,12 +124,17 @@ var helperState struct {
 // helperErr checks at most every 30 seconds whether adbd can be reached
 // over Wireless debugging; nil means it can (Chrome itself may be closed).
 func helperErr() error {
+	return helperErrContext(context.Background())
+}
+
+// helperErrContext is helperErr within ctx.
+func helperErrContext(ctx context.Context) error {
 	helperState.Lock()
 	defer helperState.Unlock()
 	if time.Since(helperState.at) < 30*time.Second {
 		return helperState.err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	c, err := devtoolsDial(ctx)
 	if c != nil {
@@ -198,7 +203,7 @@ func startAndroidChrome(s *supervisor, spec api.RunSpec, restore []byte) (proces
 		}
 	}
 	pages = valid
-	openAndroidTabs(s.out, pages, "opened %s\n")
+	openAndroidTabs(context.Background(), s.out, pages, "opened %s\n")
 	if helperErr() == nil {
 		ensureAndroidTabs(s.out, pages)
 	}
@@ -350,11 +355,11 @@ func closeTabs(c *http.Client, base string, checkpoint []byte) (int, error) {
 // the helper is up, as Chrome then opens exactly one tab per request; else
 // by intents to Chrome, spaced out, since Chrome may fold intents that come
 // in quick succession into one tab.
-func openAndroidTabs(out io.Writer, pages []string, format string) {
+func openAndroidTabs(ctx context.Context, out io.Writer, pages []string, format string) {
 	tick := time.NewTicker(1500 * time.Millisecond)
 	defer tick.Stop()
 	for i, pg := range pages {
-		if !openTabDevTools(pg) {
+		if !openTabDevTools(ctx, pg) {
 			if i > 0 {
 				<-tick.C
 			}
@@ -366,11 +371,11 @@ func openAndroidTabs(out io.Writer, pages []string, format string) {
 
 // openTabDevTools opens a page with PUT /json/new; false when DevTools is
 // out of reach or refuses.
-func openTabDevTools(page string) bool {
-	if helperErr() != nil {
+func openTabDevTools(ctx context.Context, page string) bool {
+	if helperErrContext(ctx) != nil {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://127.0.0.1/json/new?"+page, nil)
 	if err != nil {
@@ -388,12 +393,12 @@ func openTabDevTools(page string) bool {
 // tab and opens the missing ones again, for a few rounds at most.
 func ensureAndroidTabs(out io.Writer, pages []string) {
 	_ = wait.PollUntilContextTimeout(context.Background(), 3*time.Second, 10*time.Second, false,
-		func(context.Context) (bool, error) {
+		func(ctx context.Context) (bool, error) {
 			missing, err := missingTabs(pages)
 			if err != nil || len(missing) == 0 {
 				return true, nil //nolint:nilerr // without DevTools there is nothing to check
 			}
-			openAndroidTabs(out, missing, "opening %s again: no tab has it\n")
+			openAndroidTabs(ctx, out, missing, "opening %s again: no tab has it\n")
 			return false, nil
 		})
 }
@@ -406,7 +411,7 @@ func missingTabs(pages []string) ([]string, error) {
 	}
 	var st chromeState
 	if err := json.Unmarshal(b, &st); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode tabs: %w", err)
 	}
 	var missing []string
 	for _, pg := range pages {
