@@ -1,4 +1,4 @@
-# Cast 4: deleting a Program lets the garbage collector delete its Runs,
+# Cast r1-02-gc: deleting a Program lets the garbage collector delete its Runs,
 # and the agents stop the processes.
 . "$(dirname "$0")/lib.sh"
 p "kubectl apply -f examples/sleeper.yaml"

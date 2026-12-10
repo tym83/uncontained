@@ -1,4 +1,4 @@
-# Cast 7: one program with native builds for three systems and a wasm
+# Cast r3-03-platforms: one program with native builds for three systems and a wasm
 # build for the rest; each machine gets the best build it can run.
 . "$(dirname "$0")/lib.sh"
 FILES=${FILES:?URL serving primes-<os>-amd64}

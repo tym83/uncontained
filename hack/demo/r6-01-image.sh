@@ -1,4 +1,4 @@
-# Cast 10: one OCI image index with native builds for five systems; every
+# Cast r6-01-image: one OCI image index with native builds for five systems; every
 # machine pulls the variant for its own OS and runs it as a process.
 . "$(dirname "$0")/lib.sh"
 REGISTRY=${REGISTRY:?registry the machines reach}

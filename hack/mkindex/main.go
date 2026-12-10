@@ -1,5 +1,5 @@
 // mkindex builds a multi-platform OCI index from per-OS builds of the
-// primes example and pushes it, for the image demo (hack/demo/10-image.sh).
+// primes example and pushes it, for the image demo (hack/demo/r6-01-image.sh).
 // usage: mkindex <ref> <dir with primes-<os>-<arch>> <os/arch>...
 package main
 

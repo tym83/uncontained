@@ -30,6 +30,9 @@
 #   exec-tty  kubectl exec -it: the command runs on a terminal
 #   port-fwd  kubectl port-forward to the Pod's port 8080, then an HTTP GET
 #   attach    kubectl attach follows the output of the main process
+#   no-jail   with HOST_SH_<os> set (a command that runs a shell line on
+#             that host, e.g. HOST_SH_freebsd="ssh root@<ip>"): once the
+#             serving Pod is deleted, no jail of its Run is left
 set -uo pipefail
 ISO=${ISO:-}
 NS=${NS:-pods-check}
@@ -144,12 +147,24 @@ for os in $OSES; do
   sleep 3; kill $pf $at 2>/dev/null; wait $pf $at 2>/dev/null
   grep -q "GET / from" $att; mark $os attach $? "$(grep -m1 'GET / from' $att | cut -c1-70)"
   rm -f $att
+  # A jail must not outlive its Run: stop the serving Pod (the agent kills
+  # it) and look for its jail on the host, through HOST_SH_<os>, a command
+  # that runs a shell line there (e.g. "ssh root@<ip>").
+  hsh=HOST_SH_$os
+  if [ -n "${!hsh:-}" ]; then
+    uid=$(kubectl -n $NS get run srv-$os-c -o jsonpath='{.metadata.uid}' 2>/dev/null)
+    kubectl -n $NS delete pod srv-$os --wait=true --timeout=60s >/dev/null 2>&1
+    sleep 5
+    left=$(${!hsh} "jls name" 2>/dev/null | grep -c "unc-${uid//-/}")
+    [ -n "$uid" ] && [ "$left" = 0 ]; mark $os no-jail $? "jail unc-${uid//-/} left=$left"
+  fi
 done
 
 echo
 checks="run fail logs env-cm env-sec env-dw expand vol-cm vol-sec vol-dw delete limits"
 [ -n "$ISO" ] && checks="$checks iso"
 [ "$STREAMS" = 1 ] && checks="$checks exec exec-tty port-fwd attach"
+[ -n "$(compgen -v HOST_SH_)" ] && checks="$checks no-jail"
 printf '| OS |'; for c in $checks; do printf ' %s |' $c; done; echo
 printf '|---|'; for c in $checks; do printf '%s' '---|'; done; echo
 for os in $OSES; do

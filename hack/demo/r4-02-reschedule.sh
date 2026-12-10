@@ -1,4 +1,4 @@
-# Cast 6: the laptop goes away; the controller moves its Run to another
+# Cast r4-02-reschedule: the laptop goes away; the controller moves its Run to another
 # machine, which resumes from the last checkpoint.
 . "$(dirname "$0")/lib.sh"
 S=${MAC_AGENT_DIR:?}

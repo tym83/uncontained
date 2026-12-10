@@ -1,4 +1,4 @@
-# Cast 13: a container with state moves between operating systems. The
+# Cast r6-03-container-move: a container with state moves between operating systems. The
 # image is unc-hello (native variants for every system); its counter lives
 # in the volume $UNC_STATE, which the agent packs into the Run's checkpoint
 # and unpacks on the next machine. TAG: the image tag; HOPS: machines.

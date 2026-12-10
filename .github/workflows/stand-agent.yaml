@@ -10,8 +10,11 @@ on:
       server: {description: "API URL of the control plane", required: true}
       minutes: {description: "how long the agents run", default: "30"}
       targets: {description: "JSON list of runners", default: '["windows-latest","macos-latest"]'}
+      screenshots: {description: "take a screenshot of the desktop every 10 seconds", default: "false"}
+      apk_run: {description: "run ID whose apk artifact joins an Android emulator as pixel-emulator (empty: none)", default: ""}
 permissions:
   contents: read
+  actions: read
   id-token: write
 jobs:
   agent:
@@ -37,5 +40,48 @@ jobs:
         (while true; do sleep 240; refresh; done) &
         ./agent -server "${{ inputs.server }}" -token-file $tok -name $name -labels uncontained.dev/ci=github -state-dir "$RUNNER_TEMP/unc" &
         pid=$!
-        sleep $(( ${{ inputs.minutes }} * 60 ))
+        mkdir -p shots
+        end=$(( $(date +%s) + ${{ inputs.minutes }} * 60 ))
+        i=0
+        while [ "$(date +%s)" -lt "$end" ]; do
+          if [ "${{ inputs.screenshots }}" = true ]; then
+            f=shots/$name-$(printf %04d $i).png
+            case "${{ runner.os }}" in
+              macOS) screencapture -x "$f" || true ;;
+              Windows) powershell -NoProfile -Command "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; \$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; \$i=New-Object System.Drawing.Bitmap \$b.Width,\$b.Height; [System.Drawing.Graphics]::FromImage(\$i).CopyFromScreen(\$b.Location,[System.Drawing.Point]::Empty,\$b.Size); \$i.Save('$f')" || true ;;
+            esac
+            i=$((i + 1))
+          fi
+          sleep 10
+        done
         kill $pid || true
+    - uses: actions/upload-artifact@v4
+      if: always() && inputs.screenshots == 'true'
+      with: {name: "shots-${{ matrix.runner }}", path: shots/, if-no-files-found: ignore}
+
+  android:
+    # An Android emulator joined as pixel-emulator, through oidc-proxy.
+    if: inputs.apk_run != ''
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with: {go-version-file: go.mod}
+    - name: apk and proxy
+      env: {GH_TOKEN: "${{ github.token }}"}
+      run: |
+        gh run download ${{ inputs.apk_run }} -R ${{ github.repository }} -n apk
+        go build -o oidc-proxy ./hack/oidc-proxy
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+    - uses: reactivecircus/android-emulator-runner@v2
+      with:
+        api-level: 34
+        target: google_apis
+        arch: x86_64
+        profile: pixel_6
+        disable-animations: true
+        script: bash hack/stand-android.sh uncontained-agent.apk ./oidc-proxy "${{ inputs.server }}" ${{ inputs.minutes }}
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with: {name: shots-android, path: e2e/}

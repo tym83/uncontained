@@ -114,7 +114,7 @@ jobs:
         GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -c -o out/adb.test ./pkg/adb
     - name: tools
       run: |
-        sudo apt-get update -qq && sudo apt-get install -y -qq asciinema >/dev/null
+        sudo apt-get update -qq && sudo apt-get install -y -qq asciinema ffmpeg >/dev/null
         sudo curl -sfLo /usr/local/bin/agg https://github.com/asciinema/agg/releases/download/v1.5.0/agg-x86_64-unknown-linux-gnu && sudo chmod +x /usr/local/bin/agg
         google-chrome --version
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -124,6 +124,7 @@ jobs:
         api-level: 34
         target: google_apis
         arch: x86_64
+        profile: pixel_6
         disable-animations: true
         # Both parts run even if the first fails, so that one run shows both.
         script: |
@@ -132,7 +133,13 @@ jobs:
           test ! -f pairing-failed
     - name: gif
       if: always()
-      run: '[ -f e2e/10b-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/10b-chrome-android.cast e2e/10b-chrome-android.gif || true'
+      run: |
+        [ -f e2e/r5-02-chrome-android.cast ] && agg --cols 140 --rows 36 --font-size 14 e2e/r5-02-chrome-android.cast e2e/r5-02-chrome-android.gif || true
+        # The phone's screen while the tabs arrive and leave, at double speed.
+        if [ -f e2e/android-chrome-move.mp4 ]; then
+          ffmpeg -loglevel error -y -i e2e/android-chrome-move.mp4 -vf "setpts=0.5*PTS,fps=8,scale=360:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" e2e/android-chrome-move.gif
+          ffmpeg -loglevel error -y -i e2e/android-chrome-move.mp4 -vf "setpts=0.5*PTS,scale=540:-2" -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart e2e/android-chrome-move-2x.mp4
+        fi
     - uses: actions/upload-artifact@v4
       if: always()
       with: {name: android-chrome, path: e2e/}

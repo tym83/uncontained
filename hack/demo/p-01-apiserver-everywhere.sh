@@ -1,4 +1,4 @@
-# Cast 11: the control plane (uncontained-apiserver with embedded etcd),
+# Cast p-01-apiserver-everywhere: the control plane (uncontained-apiserver with embedded etcd),
 # built with the patched dependencies of hack/ports.sh, on FreeBSD,
 # OpenBSD, NetBSD and illumos; then one of them, on FreeBSD, with agents of
 # five systems joined to it. Expects ssh hosts named after the systems and

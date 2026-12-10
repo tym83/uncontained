@@ -1,4 +1,4 @@
-# Cast 14: one image on every operating system of the stand. unc-hello is
+# Cast r6-02-portability-matrix: one image on every operating system of the stand. unc-hello is
 # an OCI index with a native variant per system and a wasip1 variant; each
 # agent pulls the variant for its own OS (or the wasm one) and runs it.
 . "$(dirname "$0")/lib.sh"

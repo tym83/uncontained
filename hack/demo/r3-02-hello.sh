@@ -1,4 +1,4 @@
-# Cast 3: one kubectl apply, the same job on every operating system.
+# Cast r3-02-hello: one kubectl apply, the same job on every operating system.
 . "$(dirname "$0")/lib.sh"
 p "cat examples/hello.yaml"
 p "kubectl apply -f examples/hello.yaml"

@@ -116,7 +116,7 @@ The reasons behind the cells that do not work:
 
 A container keeps its state in a volume: the directory `$UNC_STATE`, which the
 agent packs into the Run's checkpoint (at most 64 KiB compressed) and unpacks
-on the next machine. In [cast 13](casts/13-container-move.gif) a counter in
+on the next machine. In the cast [r6-03-container-move](casts/r6-03-container-move.gif) a counter in
 unc-hello increments a number in its volume every two seconds and moves from
 Linux to FreeBSD, then to a Windows runner and then to illumos. Each machine
 runs its own native variant, and the counter continues where the previous one
@@ -137,8 +137,8 @@ Linux, then moved from Linux, from FreeBSD and from Windows.
 
 ## Casts
 
-- [13-container-move](casts/13-container-move.gif): a stateful container moves
+- [r6-03-container-move](casts/r6-03-container-move.gif): a stateful container moves
   Linux, FreeBSD, Windows, illumos.
-- [14-portability-matrix](casts/14-portability-matrix.gif): one image, unc-hello,
+- [r6-02-portability-matrix](casts/r6-02-portability-matrix.gif): one image, unc-hello,
   on six systems at once: Linux in a chroot, FreeBSD, OpenBSD, illumos, macOS
   and Windows.

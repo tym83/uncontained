@@ -43,8 +43,8 @@ Linux agent on the build VM (Debian 13) and the Plan 9 agent on the same
 ghcr.io and ran it as a native Plan 9 process, which answered HTTP requests
 from Linux on port 8080.
 
-The recording is `docs/casts/12-plan9-control-plane.{cast,gif,txt}`;
-`docs/casts/12-plan9-control-plane-9front.png` is the 9front screen with the
+The recording is `docs/casts/p-02-plan9-control-plane.{cast,gif,txt}`;
+`docs/casts/p-02-plan9-control-plane-9front.png` is the 9front screen with the
 apiserver's processes (`ps | grep uncontained`), the etcd database file and
 the connections on port 6443.
 

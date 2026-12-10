@@ -118,7 +118,7 @@ unc-hello как процесс, и тот ответил по HTTP ([portabilit
 
 Контейнер хранит состояние в томе — каталоге `$UNC_STATE`, который агент
 упаковывает в checkpoint Run (не больше 64 КиБ в сжатом виде) и распаковывает
-на следующей машине. В [касте 13](casts/13-container-move.gif) счётчик в
+на следующей машине. В записи [r6-03-container-move](casts/r6-03-container-move.gif) счётчик в
 unc-hello каждые две секунды увеличивает число в своём томе и переезжает с
 Linux на FreeBSD, затем на раннер Windows и затем на illumos. Каждая машина
 запускает собственный нативный вариант, и счёт продолжается с того места, где
@@ -139,8 +139,8 @@ Linux на FreeBSD, затем на раннер Windows и затем на illu
 
 ## Касты
 
-- [13-container-move](casts/13-container-move.gif): контейнер с состоянием
+- [r6-03-container-move](casts/r6-03-container-move.gif): контейнер с состоянием
   переезжает Linux → FreeBSD → Windows → illumos.
-- [14-portability-matrix](casts/14-portability-matrix.gif): один образ,
+- [r6-02-portability-matrix](casts/r6-02-portability-matrix.gif): один образ,
   unc-hello, одновременно на шести системах: Linux в chroot, FreeBSD,
   OpenBSD, illumos, macOS и Windows.
