@@ -1,0 +1,71 @@
+# What the catalog shows about the applications. The schemas are not here:
+# gen-appdefs.py takes them from the values.schema.json of the charts.
+packageSource: uncontained.apps
+variant: default
+artifactNamespace: cozy-system
+
+apps:
+  - component: uncontained
+    kind: Uncontained
+    plural: uncontaineds
+    singular: uncontained
+    # Objects that the tenant sees with the application, by the name of the order.
+    shows:
+      secrets: ["uncontained-{{ .name }}-admin-kubeconfig"]
+      services: ["uncontained-{{ .name }}"]
+      ingresses: ["uncontained-{{ .name }}"]
+    dashboard:
+      singular: Uncontained
+      plural: Uncontained
+      category: Infrastructure Research
+      description: Kubernetes API without containers, which computers of any system and browser tabs join as machines
+      tags: [uncontained, kubernetes, webassembly, edge]
+      keysOrder: [["apiVersion"], ["kind"], ["metadata"], ["metadata", "name"], ["spec", "host"], ["spec", "tls"], ["spec", "external"], ["spec", "address"], ["spec", "storageClass"], ["spec", "size"], ["spec", "linuxMachines"], ["spec", "resources"], ["spec", "machineResources"]]
+
+  - component: uncontained-handbook
+    kind: UncontainedHandbook
+    plural: uncontained-handbooks
+    singular: uncontained-handbook
+    shows:
+      services: ["uncontained-handbook-{{ .name }}"]
+      ingresses: ["uncontained-handbook-{{ .name }}"]
+    dashboard:
+      singular: Uncontained Handbook
+      plural: Uncontained Handbooks
+      category: Infrastructure Research
+      description: Documentation of uncontained, served next to it
+      tags: [uncontained, documentation]
+      keysOrder: [["apiVersion"], ["kind"], ["metadata"], ["metadata", "name"], ["spec", "host"], ["spec", "tls"], ["spec", "labURL"]]
+
+  - component: uncontained-lab
+    kind: UncontainedLab
+    plural: uncontained-labs
+    singular: uncontained-lab
+    shows:
+      services: ["uncontained-lab-{{ .name }}"]
+      ingresses: ["uncontained-lab-{{ .name }}"]
+    dashboard:
+      singular: Uncontained Lab
+      plural: Uncontained Labs
+      category: Infrastructure Research
+      description: Five exercises in which your browser tab becomes a machine and runs WebAssembly programs
+      tags: [uncontained, education, webassembly, lab]
+      keysOrder: [["apiVersion"], ["kind"], ["metadata"], ["metadata", "name"], ["spec", "host"], ["spec", "tls"], ["spec", "replicas"]]
+
+  - component: uncontained-workbench
+    makesReleases: true
+    kind: UncontainedWorkbench
+    plural: uncontained-workbenches
+    singular: uncontained-workbench
+    shows:
+      secrets: ["uncontained-workbench-{{ .name }}-app-admin-kubeconfig"]
+      services: ["uncontained-workbench-{{ .name }}-app", "uncontained-workbench-{{ .name }}-lab", "uncontained-workbench-{{ .name }}-handbook"]
+      ingresses: ["uncontained-workbench-{{ .name }}-app", "uncontained-workbench-{{ .name }}-lab", "uncontained-workbench-{{ .name }}-handbook"]
+    dashboard:
+      singular: Uncontained Workbench
+      plural: Uncontained Workbenches
+      category: Infrastructure Research
+      description: The control plane, the handbook and the lab as one application
+      tags: [uncontained, environment, meta, education]
+      weight: 10
+      keysOrder: [["apiVersion"], ["kind"], ["metadata"], ["metadata", "name"], ["spec", "host"], ["spec", "lab"], ["spec", "handbook"], ["spec", "labHost"], ["spec", "handbookHost"]]

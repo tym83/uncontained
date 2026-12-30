@@ -1,0 +1,62 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+spec:
+  type: {{ ternary "LoadBalancer" "ClusterIP" .Values.external }}
+  {{- if .Values.external }}
+  externalTrafficPolicy: Local
+  allocateLoadBalancerNodePorts: false
+  {{- end }}
+  selector:
+    {{- include "uncontained.selector" . | nindent 4 }}
+    app.kubernetes.io/component: control-plane
+  ports:
+    - {name: https, port: 443, targetPort: https}
+{{- if .Values.host }}
+{{- $namespace := .Values._namespace | default dict }}
+{{- $cluster := .Values._cluster | default dict }}
+{{- $class := .Values.ingressClassName | default $namespace.ingress }}
+{{- $wildcard := index $cluster "wildcard-secret-name" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    # Agents keep a watch open, and a module in a ConfigMap has up to 1 MiB.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: 4m
+    {{- if and .Values.tls (not $wildcard) }}
+    cert-manager.io/cluster-issuer: {{ index $cluster "issuer-name" | default "letsencrypt-prod" }}
+    {{- if and $class (eq (index $cluster "solver" | default "http01") "http01") }}
+    acme.cert-manager.io/http01-ingress-ingressclassname: {{ $class }}
+    {{- end }}
+    {{- end }}
+spec:
+  {{- with $class }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ .Values.host | quote }}]
+      {{- if and .Values.tls (not $wildcard) }}
+      secretName: {{ .Release.Name }}-tls
+      {{- end }}
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}
+                port: {name: https}
+{{- end }}

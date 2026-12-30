@@ -159,10 +159,14 @@ func (a *Agent) register(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := a.c.MergePatch(ctx, machinePath(a.o.Name), map[string]any{"metadata": map[string]any{"labels": a.labels()}}, nil); err != nil {
+	if err := a.label(ctx); err != nil {
 		return err
 	}
 	return a.heartbeat(ctx)
+}
+
+func (a *Agent) label(ctx context.Context) error {
+	return a.c.MergePatch(ctx, machinePath(a.o.Name), map[string]any{"metadata": map[string]any{"labels": a.labels()}}, nil)
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
@@ -211,7 +215,14 @@ func (a *Agent) heartbeat(ctx context.Context) error {
 			status["podCIDR"] = c
 		}
 	}
-	if err := a.c.MergePatch(ctx, machinePath(a.o.Name)+"/status", map[string]any{"status": status}, nil); err != nil {
+	var m api.Machine
+	err = a.c.MergePatch(ctx, machinePath(a.o.Name)+"/status", map[string]any{"status": status}, &m)
+	if err == nil && m.Labels[api.LabelOS] == "" {
+		// The Machine was made anew while the agent ran, for example after
+		// the control plane lost its data and the machine was enrolled again.
+		err = a.label(ctx)
+	}
+	if err != nil {
 		a.setErr(err)
 		return err
 	}
@@ -316,8 +327,10 @@ func (a *Agent) watchRuns(ctx context.Context) {
 			return nil
 		})
 		if err != nil {
-			if kube.IsGone(err) {
-				rv = "" // too old: list again
+			if kube.IsStatus(err) {
+				// Too old, or newer than anything a control plane that
+				// lost its data has: list again.
+				rv = ""
 			}
 			a.o.Logf("watch runs: %v", err)
 			kube.Sleep(ctx, b.Next())

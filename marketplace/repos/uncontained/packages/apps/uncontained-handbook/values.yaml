@@ -1,0 +1,26 @@
+## @param {string} labURL - Where the Lab link of the handbook leads.
+labURL: https://tym83.github.io/uncontained/lab/
+
+## @param {string} [host] - Host name under which to publish it. Empty: only a Service.
+host: ""
+
+## @param {bool} tls=true - Ask cert-manager for a certificate for the host.
+tls: true
+
+## @param {string} [ingressClassName] - Ingress class. Empty: the one of the tenant.
+ingressClassName: ""
+
+## @param {int} replicas=1 - Number of nginx replicas.
+replicas: 1
+
+## @typedef {struct} Resources - Requests and limits of nginx.
+## @field {object} requests
+## @field {object} limits
+
+## @param {Resources} resources - Requests and limits of nginx.
+resources:
+  requests: {cpu: 10m, memory: 16Mi}
+  limits: {cpu: 100m, memory: 64Mi}
+
+## @param {string} image - Image of nginx.
+image: docker.io/nginxinc/nginx-unprivileged:1.29-alpine@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6

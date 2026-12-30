@@ -1,0 +1,38 @@
+## @param {string} [host] - Host name under which machines outside the cluster reach it, through the ingress of the tenant.
+host: ""
+
+## @param {bool} external=false - Give the Service an external address of its own.
+external: false
+
+## @param {string} [address] - The external address, or a DNS name for it. It gets into the certificate and the join links.
+address: ""
+
+## @param {string} [storageClass] - Storage class for the data. Empty: the data are lost whenever the pod is replaced.
+storageClass: ""
+
+## @param {int} linuxMachines=2 - Number of Linux machines to start with it, each a pod with the agent.
+linuxMachines: 2
+
+## @param {bool} lab=true - Install the lab.
+lab: true
+
+## @param {bool} handbook=true - Install the handbook.
+handbook: true
+
+## @param {string} [labHost] - Host name of the lab. Empty: only a Service.
+labHost: ""
+
+## @param {string} [handbookHost] - Host name of the handbook. Empty: only a Service.
+handbookHost: ""
+
+## @param {bool} tls=true - Ask cert-manager for certificates for the hosts.
+tls: true
+
+## @param {string} [ingressClassName] - Ingress class. Empty: the one of the tenant.
+ingressClassName: ""
+
+## @param {string} artifactPrefix - Start of the names of this catalog's artifacts.
+artifactPrefix: uncontained-apps-default
+
+## @param {string} artifactNamespace=cozy-system - Namespace of the artifacts.
+artifactNamespace: cozy-system

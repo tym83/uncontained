@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+<title>uncontained console</title>
+<link rel="stylesheet" href="../shared/style.css">
+<link rel="stylesheet" href="console.css">
+<link rel="icon" href="icon.svg">
+<script type="module" src="console.js"></script>
+</head>
+<body>
+<header>
+  <h1>uncontained console</h1>
+  <p id="where"></p>
+  <button id="leave" class="plain" type="button" hidden>Sign out</button>
+</header>
+<main>
+  <section id="tab" aria-labelledby="tab-title">
+    <h2 id="tab-title">This tab</h2>
+    <form id="become" hidden>
+      <label for="tab-name">Name</label>
+      <input id="tab-name" required pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?" maxlength="50" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="submit">Make this tab a machine</button>
+    </form>
+    <div id="member" hidden>
+      <p><strong id="member-name"></strong> <span id="member-state" role="status"></span> <button id="stop" class="plain" type="button">Switch it off</button></p>
+      <pre id="log" role="log" aria-label="Log of the agent in this tab" tabindex="0"></pre>
+    </div>
+  </section>
+
+  <form id="sign-in" hidden>
+    <h2>Sign in</h2>
+    <p id="hint"></p>
+    <label for="token">Token</label>
+    <input id="token" type="password" required autocomplete="off">
+    <button type="submit">Sign in</button>
+  </form>
+  <p id="problem" role="alert"></p>
+
+  <div id="admin" hidden>
+    <section aria-labelledby="machines-title">
+      <h2 id="machines-title">Machines</h2>
+      <div class="wide"><table id="machine-list"></table></div>
+      <form id="add">
+        <label for="add-name">Another machine</label>
+        <input id="add-name" required pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?" maxlength="50" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="laptop">
+        <button type="submit">Make a join link</button>
+      </form>
+      <div id="joining" hidden>
+        <p>Save the link as <code id="join-file"></code> on the machine and start the <a href="https://github.com/tym83/uncontained/releases">agent for its system</a>. The link holds a token, so treat it as a password.</p>
+        <pre id="join-link" tabindex="0" aria-label="Join link"></pre>
+        <pre id="join-command" tabindex="0" aria-label="Command that starts the agent"></pre>
+        <p>A phone or another browser needs no agent: <a id="join-url">open this page there</a>, or scan the code.</p>
+        <pre id="join-qr" aria-label="QR code of the page that joins"></pre>
+      </div>
+    </section>
+
+    <section aria-labelledby="programs-title">
+      <h2 id="programs-title">Programs</h2>
+      <div class="wide"><table id="program-list"></table></div>
+      <form id="apply">
+        <label for="example">Example</label>
+        <select id="example">
+          <option value="hello.yaml">hello: a command on every machine</option>
+          <option value="primes.yaml">primes: a count that moves with its state</option>
+        </select>
+        <textarea id="manifest" aria-label="Manifest" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        <button type="submit">Apply</button>
+        <p id="applied" role="status"></p>
+      </form>
+    </section>
+
+    <section aria-labelledby="runs-title">
+      <h2 id="runs-title">Runs</h2>
+      <div class="wide"><table id="run-list"></table></div>
+      <h3 id="output-title" hidden></h3>
+      <pre id="output" tabindex="0" hidden></pre>
+    </section>
+  </div>
+</main>
+<noscript><p>The console needs JavaScript and WebAssembly.</p></noscript>
+</body>
+</html>

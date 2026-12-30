@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "uncontained-workbench",
+  "$comment": "The root is not closed: Cozystack adds _cluster and _namespace to the values of every application, and Helm would reject them.",
+  "type": "object",
+  "properties": {
+    "host": {
+      "type": "string",
+      "description": "Host name under which machines outside the cluster reach it, through the ingress of the tenant.",
+      "default": "",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "external": {
+      "type": "boolean",
+      "description": "Give the Service an external address of its own.",
+      "default": false
+    },
+    "address": {
+      "type": "string",
+      "description": "The external address, or a DNS name for it. It gets into the certificate and the join links.",
+      "default": "",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "storageClass": {
+      "type": "string",
+      "description": "Storage class for the data. Empty: the data are lost whenever the pod is replaced.",
+      "default": ""
+    },
+    "linuxMachines": {
+      "type": "integer",
+      "description": "Number of Linux machines to start with it, each a pod with the agent.",
+      "minimum": 0,
+      "maximum": 10,
+      "default": 2
+    },
+    "lab": {
+      "type": "boolean",
+      "description": "Install the lab.",
+      "default": true
+    },
+    "handbook": {
+      "type": "boolean",
+      "description": "Install the handbook.",
+      "default": true
+    },
+    "labHost": {
+      "type": "string",
+      "description": "Host name of the lab. Empty: only a Service.",
+      "default": "",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "handbookHost": {
+      "type": "string",
+      "description": "Host name of the handbook. Empty: only a Service.",
+      "default": "",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "tls": {
+      "type": "boolean",
+      "description": "Ask cert-manager for certificates for the hosts.",
+      "default": true
+    },
+    "ingressClassName": {
+      "type": "string",
+      "description": "Ingress class. Empty: the one of the tenant.",
+      "default": ""
+    },
+    "artifactPrefix": {
+      "type": "string",
+      "description": "Start of the names of this catalog's artifacts.",
+      "minLength": 1,
+      "default": "uncontained-apps-default"
+    },
+    "artifactNamespace": {
+      "type": "string",
+      "description": "Namespace of the artifacts.",
+      "minLength": 1,
+      "default": "cozy-system"
+    }
+  }
+}

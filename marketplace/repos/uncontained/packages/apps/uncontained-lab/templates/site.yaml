@@ -1,0 +1,6 @@
+{{- $config := include "static-site.config" (dict "root" . "home" "/lab/") }}
+{{ $config }}
+---
+{{ include "static-site.deployment" (dict "root" . "ready" "/lab/" "checksum" (sha256sum $config)) }}
+---
+{{ include "static-site.service" . }}

@@ -1,6 +1,7 @@
 # uncontained
 
 The Kubernetes API without containers, on every operating system.
+[Install it](INSTALL.md) on your computer, on any Kubernetes or in Cozystack.
 
 Kubernetes 1.37 ships, as an alpha sample, a *generic control plane*
 ([KEP-4080](https://github.com/kubernetes/enhancements/issues/4080),
@@ -43,6 +44,12 @@ then the WebAssembly build. The full contract is in
 
 ## Quick start
 
+[INSTALL.md](INSTALL.md) has the whole way, from downloading the programs to the
+first machine: on your own computer, on any Kubernetes and in Cozystack. To try
+uncontained without installing anything, open
+[the lab](https://tym83.github.io/uncontained/lab/), where the control plane and
+the machines are in a page of your browser.
+
 ```sh
 # The control plane: certificates, tokens and etcd are created on first start.
 uncontained-apiserver --data-dir ./data --embedded-etcd-dir ./etcd --tls-san cp.example.com
@@ -75,6 +82,40 @@ restores it before starting the module. With `chrome-cdp`, the agent reads
 the open tabs of Google Chrome over the DevTools protocol and opens them
 again on the next machine. This is application-level checkpointing, not
 live migration of a process.
+
+## Install in Cozystack
+
+uncontained is a catalog of four applications for
+[Cozystack](https://cozystack.io), a platform for building clouds. An administrator
+connects it once:
+
+```sh
+cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0
+cozypkg add uncontained.apps
+```
+
+Then a tenant orders the control plane from the dashboard, or with a manifest:
+
+```yaml
+apiVersion: apps.cozystack.io/v1alpha1
+kind: Uncontained
+metadata:
+  name: demo
+  namespace: tenant-example
+spec:
+  host: uncontained.example.org
+  linuxMachines: 2
+```
+
+It runs as an unprivileged pod in the namespace of the tenant. Any computer that
+reaches the host can join it, and so can the browser tab that shows the
+console:
+
+![The console: two Linux machines in the cluster and this browser tab, which runs a WebAssembly Program](docs/img/console.png)
+
+[INSTALL.md](INSTALL.md#in-cozystack) has every step, and
+[marketplace/README.md](marketplace/README.md) describes the applications, their
+values and the certificates that the machines see.
 
 ## Demo
 

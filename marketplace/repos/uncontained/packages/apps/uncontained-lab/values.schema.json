@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "uncontained-lab",
+  "$comment": "The root is not closed: Cozystack adds _cluster and _namespace to the values of every application, and Helm would reject them.",
+  "type": "object",
+  "properties": {
+    "host": {
+      "type": "string",
+      "description": "Host name under which to publish it. Empty: only a Service.",
+      "default": "",
+      "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+    },
+    "tls": {
+      "type": "boolean",
+      "description": "Ask cert-manager for a certificate for the host.",
+      "default": true
+    },
+    "ingressClassName": {
+      "type": "string",
+      "description": "Ingress class. Empty: the one of the tenant.",
+      "default": ""
+    },
+    "replicas": {
+      "type": "integer",
+      "description": "Number of nginx replicas.",
+      "minimum": 1,
+      "maximum": 10,
+      "default": 1
+    },
+    "resources": {
+      "type": "object",
+      "description": "Requests and limits of nginx.",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "description": "CPU."
+            },
+            "memory": {
+              "type": "string",
+              "description": "Memory."
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cpu": {
+              "type": "string",
+              "description": "CPU."
+            },
+            "memory": {
+              "type": "string",
+              "description": "Memory."
+            }
+          }
+        }
+      }
+    },
+    "image": {
+      "type": "string",
+      "description": "Image with nginx and the files.",
+      "minLength": 1
+    }
+  }
+}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: uncontained-workbench
+description: The control plane, the handbook and the lab as one application
+icon: /logos/uncontained-workbench.svg
+type: application
+version: 0.0.0 # stage.sh sets it to the version of the catalog

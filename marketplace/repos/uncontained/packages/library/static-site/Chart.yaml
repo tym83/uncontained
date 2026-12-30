@@ -1,0 +1,5 @@
+apiVersion: v2
+name: static-site
+description: A directory of static files behind an unprivileged nginx
+type: library
+version: 0.1.0

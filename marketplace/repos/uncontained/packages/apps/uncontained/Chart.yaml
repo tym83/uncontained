@@ -1,0 +1,6 @@
+apiVersion: v2
+name: uncontained
+description: Kubernetes API without containers, which computers of any system join
+icon: /logos/uncontained.svg
+type: application
+version: 0.0.0 # stage.sh sets it to the version of the catalog

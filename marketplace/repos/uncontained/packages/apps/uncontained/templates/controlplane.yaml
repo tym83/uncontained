@@ -1,0 +1,125 @@
+{{- $cluster := .Values._cluster | default dict }}
+{{- $service := printf "%s.%s" .Release.Name .Release.Namespace }}
+{{- $names := list .Release.Name $service (printf "%s.svc" $service) (printf "%s.svc.%s" $service (index $cluster "cluster-domain" | default "cluster.local")) }}
+{{- with .Values.host }}{{ $names = append $names . }}{{ end }}
+{{- with .Values.address }}{{ $names = append $names . }}{{ end }}
+{{- if .Values.storageClass }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ .Values.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ .Values.size }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # etcd is in the pod
+  selector:
+    matchLabels:
+      {{- include "uncontained.selector" . | nindent 6 }}
+      app.kubernetes.io/component: control-plane
+  template:
+    metadata:
+      labels:
+        {{- include "uncontained.selector" . | nindent 8 }}
+        app.kubernetes.io/component: control-plane
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "uncontained.podSecurity" . | nindent 8 }}
+      containers:
+        - name: apiserver
+          image: {{ .Values.images.apiserver | quote }}
+          command: ["/usr/local/bin/uncontained-apiserver"]
+          args:
+            # The certificate for the port is made anew in every pod, from the
+            # CA in the Secret and with the names of today.
+            - --data-dir=/data/pki
+            - --embedded-etcd-dir=/data/etcd/data
+            - --service-account-key-file=/data/pki/sa.key
+            - --tls-san={{ join "," $names }}
+          ports:
+            - {name: apiserver, containerPort: 6443}
+          startupProbe:
+            httpGet: {path: /livez, port: apiserver, scheme: HTTPS}
+            periodSeconds: 3
+            failureThreshold: 100
+          livenessProbe:
+            httpGet: {path: /livez, port: apiserver, scheme: HTTPS}
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "uncontained.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: pki, mountPath: /data/pki}
+            {{- range list "ca.crt" "ca.key" "sa.key" "tokens.csv" }}
+            - {name: keys, mountPath: /data/pki/{{ . }}, subPath: {{ . }}, readOnly: true}
+            {{- end }}
+            - {name: etcd, mountPath: /data/etcd}
+            - {name: tmp, mountPath: /tmp}
+        - name: gateway
+          image: {{ .Values.images.gateway | quote }}
+          args:
+            - serve
+            - --data-dir=/data/pki
+            - --ca-file=/etc/uncontained/ca.crt
+            - --token-file=/etc/uncontained/token
+            - --site=/site
+            - --server={{ include "uncontained.url" . }}
+            - --publicly-trusted={{ not (empty .Values.host) }}
+            - --token-hint=the key "token" of the Secret {{ .Release.Name }}-admin-kubeconfig
+          ports:
+            - {name: https, containerPort: 8443}
+          readinessProbe:
+            httpGet: {path: /console/readyz, port: https, scheme: HTTPS}
+            periodSeconds: 5
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /console/healthz, port: https, scheme: HTTPS}
+            initialDelaySeconds: 30
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            {{- include "uncontained.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: pki, mountPath: /data/pki, readOnly: true}
+            - {name: admin, mountPath: /etc/uncontained, readOnly: true}
+      volumes:
+        - name: admin
+          secret:
+            secretName: {{ .Release.Name }}-keys
+            defaultMode: 0440
+            items: [{key: ca.crt, path: ca.crt}, {key: token, path: token}]
+        - name: keys
+          secret:
+            secretName: {{ .Release.Name }}-keys
+            defaultMode: 0440
+        - name: pki
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: tmp
+          emptyDir: {}
+        - name: etcd
+          {{- if .Values.storageClass }}
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

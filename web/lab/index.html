@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
+<title>uncontained lab</title>
+<link rel="stylesheet" href="../shared/style.css">
+<link rel="icon" href="icon.svg">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>uncontained lab</h1>
+  <p id="lead"></p>
+  <nav id="links" aria-label="Project"><a href="../handbook/">Handbook</a><a href="https://github.com/tym83/uncontained">Source</a></nav>
+</header>
+<nav aria-label="Exercises"><ol id="exercises"></ol></nav>
+<main>
+  <article aria-labelledby="title">
+    <h2 id="title" tabindex="-1"></h2>
+    <p id="goal"></p>
+    <ol id="steps"></ol>
+    <p class="actions"><button id="check" type="button">Check</button> <button id="reset" type="button">Start over</button></p>
+    <p id="verdict" role="status"></p>
+  </article>
+  <section id="work" aria-label="Workspace">
+    <div id="files">
+      <label for="file">File</label> <select id="file"></select>
+      <textarea id="editor" aria-label="Contents of the file" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+    </div>
+    <ul id="machines" aria-label="Machines in this tab"></ul>
+    <div id="terminal">
+      <div id="screen" role="log" aria-label="Terminal output" tabindex="0"></div>
+      <form id="prompt"><label for="line">$</label><input id="line" aria-label="Command" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"></form>
+    </div>
+  </section>
+</main>
+<noscript><p>The lab runs programs in your browser and needs JavaScript and WebAssembly.</p></noscript>
+</body>
+</html>

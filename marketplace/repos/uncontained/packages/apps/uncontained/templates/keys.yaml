@@ -1,0 +1,56 @@
+{{- /*
+What identifies the control plane: its CA, the key that signs the tokens of
+machines, and the token of the administrator. They are made once and kept in a
+Secret, so that a new pod is the same control plane to everybody.
+*/ -}}
+{{- $keys := dict }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-keys" .Release.Name) }}
+{{- if $existing }}
+{{- range $k, $v := $existing.data }}{{ $_ := set $keys $k ($v | b64dec) }}{{ end }}
+{{- else }}
+{{- $ca := genCAWithKey "uncontained-ca" 3650 (genPrivateKey "ecdsa") }}
+{{- $token := randAlphaNum 48 }}
+{{- $keys = dict "ca.crt" $ca.Cert "ca.key" $ca.Key "sa.key" (genPrivateKey "ecdsa") "token" $token
+  "tokens.csv" (printf "%s,admin,admin,\"system:masters\"\n" $token) }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-keys
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+data:
+  {{- range $k, $v := $keys }}
+  {{ $k }}: {{ $v | b64enc }}
+  {{- end }}
+---
+{{- /* Behind a host the client sees the certificate of the ingress, which is
+publicly trusted, so the kubeconfig for it names no CA. */}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-admin-kubeconfig
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+stringData:
+  token: {{ $keys.token | quote }}
+  {{- range $file, $url := dict "admin.conf" (include "uncontained.url" .) "admin.svc" (include "uncontained.internalURL" .) }}
+  {{ $file }}: |
+    apiVersion: v1
+    kind: Config
+    clusters:
+      - name: {{ $.Release.Name }}
+        cluster:
+          server: {{ $url }}
+          {{- if not (and $.Values.host (eq $file "admin.conf")) }}
+          certificate-authority-data: {{ index $keys "ca.crt" | b64enc }}
+          {{- end }}
+    users:
+      - name: admin
+        user:
+          token: {{ $keys.token | quote }}
+    contexts:
+      - name: {{ $.Release.Name }}
+        context: {cluster: {{ $.Release.Name }}, user: admin, namespace: default}
+    current-context: {{ $.Release.Name }}
+  {{- end }}

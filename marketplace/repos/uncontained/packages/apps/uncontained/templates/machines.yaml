@@ -1,0 +1,85 @@
+{{- if .Values.linuxMachines }}
+{{- /* Linux machines: the agent in a pod. The token of the administrator is in
+the container that enrolls the machine, and the programs that the agent runs
+cannot read it. */}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-linux
+  labels:
+    {{- include "uncontained.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ .Release.Name }}-linux
+  replicas: {{ .Values.linuxMachines }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "uncontained.selector" . | nindent 6 }}
+      app.kubernetes.io/component: machine
+  template:
+    metadata:
+      labels:
+        {{- include "uncontained.selector" . | nindent 8 }}
+        app.kubernetes.io/component: machine
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "uncontained.podSecurity" . | nindent 8 }}
+      containers:
+        - name: agent
+          image: {{ .Values.images.agent | quote }}
+          env: &machine
+            - name: INDEX
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['apps.kubernetes.io/pod-index']"}}
+            - {name: MACHINE, value: linux-$(INDEX)}
+          args:
+            - -server={{ include "uncontained.internalURL" . }}
+            - -ca-file=/etc/uncontained/ca.crt
+            - -token-file=/run/uncontained/token
+            - -name=$(MACHINE)
+            - -state-dir=/state
+          resources:
+            {{- toYaml .Values.machineResources | nindent 12 }}
+          securityContext:
+            {{- include "uncontained.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: ca, mountPath: /etc/uncontained, readOnly: true}
+            - {name: token, mountPath: /run/uncontained, readOnly: true}
+            - {name: state, mountPath: /state}
+            - {name: tmp, mountPath: /tmp}
+        - name: enroll
+          image: {{ .Values.images.gateway | quote }}
+          env: *machine
+          args:
+            - enroll
+            - --server={{ include "uncontained.internalURL" . }}
+            - --ca-file=/etc/uncontained/ca.crt
+            - --token-file=/etc/uncontained/token
+            - --name=$(MACHINE)
+            - --out=/run/uncontained/token
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+            limits: {cpu: 50m, memory: 64Mi}
+          securityContext:
+            {{- include "uncontained.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - {name: admin, mountPath: /etc/uncontained, readOnly: true}
+            - {name: token, mountPath: /run/uncontained}
+      volumes:
+        - name: ca
+          secret:
+            secretName: {{ .Release.Name }}-keys
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: admin
+          secret:
+            secretName: {{ .Release.Name }}-keys
+            defaultMode: 0440
+            items: [{key: ca.crt, path: ca.crt}, {key: token, path: token}]
+        - name: token
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        - name: state
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
