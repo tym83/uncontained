@@ -1,5 +1,7 @@
 # Installing uncontained
 
+*Русская версия: [INSTALL.ru.md](INSTALL.ru.md)*
+
 uncontained is a Kubernetes API whose members are ordinary computers. Instead
 of Nodes and Pods it has Machines, Programs and Runs, so a laptop, a FreeBSD
 server, a phone and a browser tab can belong to one cluster. This page shows

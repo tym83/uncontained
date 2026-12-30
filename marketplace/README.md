@@ -1,5 +1,7 @@
 # The catalog
 
+*Русская версия: [README.ru.md](README.ru.md)*
+
 A Cozystack catalog with uncontained: the control plane with its first machines,
 this handbook, the lab, and a workbench that orders all three. How to connect it,
 order from it and remove it is in [INSTALL.md](../INSTALL.md). This page describes
