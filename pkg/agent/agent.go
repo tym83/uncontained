@@ -378,7 +378,7 @@ func (a *Agent) sync(ctx context.Context, runs []api.Run) {
 	}
 	a.mu.Unlock()
 	for _, sv := range gone {
-		a.release(ctx, sv.run)
+		a.release(ctx, sv.placed)
 	}
 	for _, r := range runs {
 		a.observe(ctx, r)
@@ -396,7 +396,7 @@ func (a *Agent) observe(ctx context.Context, r api.Run) {
 	}
 	a.mu.Lock()
 	sv, ok := a.running[key(r)]
-	if ok && sv.run.UID != r.UID {
+	if ok && sv.uid() != r.UID {
 		// Same name, new object: the old one is gone.
 		ok = false
 		go sv.stop(false)
