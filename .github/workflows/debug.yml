@@ -1,7 +1,6 @@
 name: debug
 on:
-  push:
-    branches: [debug/tags]
+  pull_request:
 permissions:
   contents: read
 jobs:
@@ -12,7 +11,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          ref: refs/pull/31/merge
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
@@ -40,4 +38,5 @@ jobs:
           kind create cluster --name uncontained
           echo "PROBE after merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) count: $(git rev-list --count HEAD) head: $(git log -1 --format=%h)"
           git status --short | head; env | grep -i "^GIT" || true; ls -la .git; cat .git/shallow || true
-          bash -x marketplace/tools/stage.sh "$RUNNER_TEMP/staged" dev 2>&1 | tail -20
+          git log --graph --oneline | head -12; git for-each-ref refs/tags; ls .git/objects/info .git/objects/pack; git fsck --connectivity-only 2>&1 | tail -5
+          bash -x marketplace/tools/stage.sh "$RUNNER_TEMP/staged" dev 2>&1 | head -12
