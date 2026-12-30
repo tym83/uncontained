@@ -33,10 +33,11 @@ Control plane — это один непривилегированный под.
 
 ### Что понадобится
 
-- Cozystack 1.7.0 или новее. Это первая версия, в которой `cozypkg` умеет
-  подключать каталоги.
+- Cozystack 1.7.1 или новее. Это первая версия, в которой `cozypkg`
+  проверяет подпись каталога.
 - Для первого шага нужны права администратора кластера Cozystack. Дальше тенанты
-  заказывают приложения сами.
+  заказывают приложения сами, с kubeconfig тенанта или с ролью `super-admin` в
+  нём. Роли `admin` доступны только приложения из состава Cozystack.
 - На компьютере администратора нужны `cozypkg`, `helm`,
   [программа `flux`](https://fluxcd.io/flux/installation/#install-the-flux-cli), с
   помощью которой `cozypkg` скачивает каталоги, и
@@ -71,34 +72,33 @@ sudo install -m 0755 cozypkg /usr/local/bin/
 cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0 \
   --certificate-identity https://github.com/tym83/uncontained/.github/workflows/publish.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-cozypkg add uncontained.apps
 ```
 
-`tap` проверяет подпись и подключает каталог, но ничего не устанавливает. `add`
-добавляет четыре приложения в меню тенантов. Команда спрашивает, какой вариант
-установить; он один, поэтому нажмите Enter:
+`tap` проверяет подпись и подключает каталог, но ничего не устанавливает. Чтобы
+добавить четыре приложения в меню тенантов, создайте объект `Package`:
 
-```console
-PackageSource: uncontained.apps
-Available variants:
-  1. default
-Select variant [1]:
-✓ Added Package uncontained.apps
-```
-
-Если отвечать на вопрос некому, например в конвейере сборки или при GitOps,
-примените объект, который создаёт `add`:
-
-```sh
-kubectl apply -f - <<'YAML'
+```bash
+kubectl apply -f - <<EOF
 apiVersion: cozystack.io/v1alpha1
 kind: Package
 metadata:
   name: uncontained.apps
 spec:
   variant: default
-YAML
+EOF
 ```
+
+Команда `cozypkg add uncontained.apps` создаёт такой же объект, но спрашивает
+вариант в терминале. Он один, поэтому нажмите Enter:
+
+```
+PackageSource: uncontained.apps
+Available variants:
+  1. default
+Select variant [1]:
+```
+
+`cozypkg` 1.8.1 может спросить и о пакетах самой платформы, которые этому каталогу не нужны, например о `cozystack.keycloak`, и по нажатию Enter установит их. Если вы увидели такой вопрос, нажмите Ctrl-C: до последнего ответа ничего не создаётся. С манифестом `Package` вопросов не будет.
 
 Каталог подключён, когда выводятся эти четыре строки:
 
@@ -108,6 +108,13 @@ applicationdefinition.cozystack.io/uncontained
 applicationdefinition.cozystack.io/uncontained-handbook
 applicationdefinition.cozystack.io/uncontained-lab
 applicationdefinition.cozystack.io/uncontained-workbench
+```
+
+После этого API-сервер Cozystack перезапускается, чтобы узнать о новых видах объектов; это занимает до трёх минут. Пока он не закончил, заказ может получить ответ `no matches for kind`. Дождитесь окончания:
+
+```bash
+until kubectl api-resources --api-group=apps.cozystack.io 2>/dev/null | grep uncontained; do sleep 5; done
+kubectl -n cozy-system rollout status deployment/cozystack-api
 ```
 
 ### Заказать приложение в тенанте
@@ -141,20 +148,20 @@ kubectl -n tenant-example rollout status deployment/uncontained-demo
 панели вместе с приложением, а в терминале его выводит kubectl:
 
 ```sh
-kubectl -n tenant-example get secret uncontained-demo-admin-kubeconfig \
+kubectl -n tenant-example get tenantsecret uncontained-demo-admin-kubeconfig \
   -o go-template='{{.data.token | base64decode}}'
 ```
 
 В том же секрете, в ключе `admin.conf`, есть kubeconfig:
 
 ```sh
-kubectl -n tenant-example get secret uncontained-demo-admin-kubeconfig \
+kubectl -n tenant-example get tenantsecret uncontained-demo-admin-kubeconfig \
   -o go-template='{{index .data "admin.conf" | base64decode}}' > uncontained.kubeconfig
 kubectl --kubeconfig uncontained.kubeconfig get machines
 ```
 
 Без `host` у приложения есть только сервис. Тогда подключайтесь к нему
-[через port-forward](#в-любом-kubernetes).
+[через port-forward](#в-любом-kubernetes); для этого нужны права администратора платформы.
 
 ### Обновить и удалить
 

@@ -33,10 +33,12 @@ control plane without load uses about 230 MiB. It needs no disk unless you
 
 ### What has to be there
 
-- Cozystack 1.7.0 or newer. That is the first version whose `cozypkg` can
-  connect a catalog.
+- Cozystack 1.7.1 or newer. That is the first version whose `cozypkg`
+  checks the signature of a catalog.
 - For the first step, administrator access to the Cozystack cluster. After that,
-  tenants order the applications themselves.
+  tenants order the applications themselves, with the kubeconfig of the tenant or
+  the role `super-admin` in it. The role `admin` covers only the applications
+  that come with Cozystack.
 - On the administrator's computer: `cozypkg`, `helm` and the
   [`flux` command](https://fluxcd.io/flux/installation/#install-the-flux-cli),
   with which `cozypkg` downloads catalogs, and
@@ -71,34 +73,33 @@ The administrator does this once:
 cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0 \
   --certificate-identity https://github.com/tym83/uncontained/.github/workflows/publish.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-cozypkg add uncontained.apps
 ```
 
-`tap` verifies the signature and registers the catalog, but installs nothing.
-`add` puts the four applications on the menu of the tenants. It asks which
-variant to install, and there is one, so press Enter:
+`tap` verifies the signature and registers the catalog, but installs nothing. To
+put its four applications on the menu of the tenants, create a `Package`:
 
-```console
-PackageSource: uncontained.apps
-Available variants:
-  1. default
-Select variant [1]:
-✓ Added Package uncontained.apps
-```
-
-Where there is no terminal to answer in, such as in a pipeline or with GitOps,
-apply the object that `add` creates:
-
-```sh
-kubectl apply -f - <<'YAML'
+```bash
+kubectl apply -f - <<EOF
 apiVersion: cozystack.io/v1alpha1
 kind: Package
 metadata:
   name: uncontained.apps
 spec:
   variant: default
-YAML
+EOF
 ```
+
+`cozypkg add uncontained.apps` creates the same object and asks for the variant in
+the terminal. There is one, so press Enter:
+
+```
+PackageSource: uncontained.apps
+Available variants:
+  1. default
+Select variant [1]:
+```
+
+`cozypkg` 1.8.1 can also ask about packages of the platform itself that this catalog does not need, such as `cozystack.keycloak`, and Enter installs them. If you see such a question, press Ctrl-C: nothing is created before the last answer. The manifest of the `Package` asks nothing.
 
 The catalog is connected when these four are listed:
 
@@ -108,6 +109,13 @@ applicationdefinition.cozystack.io/uncontained
 applicationdefinition.cozystack.io/uncontained-handbook
 applicationdefinition.cozystack.io/uncontained-lab
 applicationdefinition.cozystack.io/uncontained-workbench
+```
+
+The API server of Cozystack then restarts to learn the new kinds, which takes up to three minutes. Until it is done, an order can fail with `no matches for kind`. Wait for it:
+
+```bash
+until kubectl api-resources --api-group=apps.cozystack.io 2>/dev/null | grep uncontained; do sleep 5; done
+kubectl -n cozy-system rollout status deployment/cozystack-api
 ```
 
 ### Ordering it as a tenant
@@ -141,20 +149,20 @@ is in the key `token` of the Secret `uncontained-demo-admin-kubeconfig`. The
 dashboard shows that Secret with the application, and so does kubectl:
 
 ```sh
-kubectl -n tenant-example get secret uncontained-demo-admin-kubeconfig \
+kubectl -n tenant-example get tenantsecret uncontained-demo-admin-kubeconfig \
   -o go-template='{{.data.token | base64decode}}'
 ```
 
 The same Secret has a kubeconfig in the key `admin.conf`:
 
 ```sh
-kubectl -n tenant-example get secret uncontained-demo-admin-kubeconfig \
+kubectl -n tenant-example get tenantsecret uncontained-demo-admin-kubeconfig \
   -o go-template='{{index .data "admin.conf" | base64decode}}' > uncontained.kubeconfig
 kubectl --kubeconfig uncontained.kubeconfig get machines
 ```
 
 Without `host` the application has only a Service. Then use it through
-[a port-forward](#on-any-kubernetes).
+[a port-forward](#on-any-kubernetes), which takes the rights of a platform administrator.
 
 ### Updating and removing
 
