@@ -1,0 +1,48 @@
+name: debug
+on:
+  push:
+    branches: [debug/tags]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04 # Playwright has no browser for a newer one yet
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - run: GOOS=js GOARCH=wasm go vet ./cmd/uncontained-lab ./cmd/uncontained-agent
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - run: tools/build-site.sh _site
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.4.0
+        with:
+          package_json_file: web/test/package.json
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/test/pnpm-lock.yaml
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
+      - name: The exercises of the lab
+        working-directory: web/test
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          LAB_DIR=../../_site pnpm test
+
+      - if: always()
+        run: 'echo "PROBE merged: $(git tag --merged HEAD | xargs) all: $(git tag | xargs) shallow: $(git rev-parse --is-shallow-repository) count: $(git rev-list --count HEAD)"; ls -la .git; git config --local --list | grep -v extraheader'
