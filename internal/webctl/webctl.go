@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -49,12 +50,12 @@ kubectl uncontained move <run> --to <machine>
 kubectl uncontained output <run>
 `
 
-var errUsage = errors.New("unknown command. These work here:\n" + Help)
+var errUsage = errors.New("unknown command. These work here:\n" + strings.TrimSuffix(Help, "\n"))
 
 // Run runs a command line without the leading "kubectl" and returns its exit
 // code.
 func Run(ctx context.Context, e Env, args []string) int {
-	if err := run(ctx, e, args); err != nil {
+	if err := dispatch(ctx, e, args); err != nil {
 		var se *kube.StatusError
 		if errors.As(err, &se) && se.Reason != "" {
 			_, _ = fmt.Fprintf(e.Err, "Error from server (%s): %s\n", se.Reason, se.Message)
@@ -105,7 +106,7 @@ func parse(args []string) (options, error) {
 	// Flags and arguments may be mixed, as in kubectl.
 	for {
 		if err := fs.Parse(args); err != nil {
-			return o, err
+			return o, fmt.Errorf("parse the command line: %w", err)
 		}
 		if fs.NArg() == 0 {
 			return o, nil
@@ -114,7 +115,8 @@ func parse(args []string) (options, error) {
 	}
 }
 
-func run(ctx context.Context, e Env, args []string) error {
+// dispatch finds the command in args and runs it.
+func dispatch(ctx context.Context, e Env, args []string) error {
 	o, err := parse(split(args))
 	if err != nil {
 		return err
@@ -146,7 +148,7 @@ func run(ctx context.Context, e Env, args []string) error {
 			return fmt.Errorf("cannot parse the patch: %w", err)
 		}
 		return each(rest, func(r resource, name string) error {
-			return change(ctx, e, r, o.namespace, name, patch, "patched")
+			return change(ctx, e, r.path(o.namespace, name), patch, r.named(name)+" patched")
 		})
 	case verb == "help":
 		_, _ = fmt.Fprint(e.Out, Help)
@@ -290,7 +292,7 @@ func get(ctx context.Context, e Env, o options, args []string) error {
 	}
 	var obj map[string]any
 	if err := e.Client.Get(ctx, path, &obj); err != nil {
-		return err
+		return fmt.Errorf("get %s: %w", r.plural, err)
 	}
 	if o.output == "name" {
 		items, isList := obj["items"].([]any)
@@ -308,7 +310,7 @@ func get(ctx context.Context, e Env, o options, args []string) error {
 		b, err = yaml.JSONToYAML(b)
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("print as %s: %w", o.output, err)
 	}
 	_, _ = fmt.Fprintln(e.Out, strings.TrimRight(string(b), "\n"))
 	return nil
@@ -377,7 +379,10 @@ func table(ctx context.Context, e Env, path string, r resource, o options) error
 	for _, row := range t.Rows {
 		line(text(row.Object, "metadata", "namespace"), func(i int) string { return cellText(row.Cells[i]) })
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("print the table: %w", err)
+	}
+	return nil
 }
 
 func cellText(v any) string {
@@ -390,7 +395,7 @@ func cellText(v any) string {
 		}
 		return v
 	case float64:
-		return fmt.Sprint(int64(v))
+		return strconv.FormatInt(int64(v), 10)
 	default:
 		b, _ := json.Marshal(v)
 		return string(b)
@@ -400,7 +405,10 @@ func cellText(v any) string {
 // getAs is a GET with an Accept header, which pkg/kube does not need.
 func getAs(ctx context.Context, c *kube.Client, path, accept string, out any) error {
 	copied := &kube.Client{Server: c.Server, Token: c.Token, UserAgent: c.UserAgent, HTTP: &http.Client{Transport: acceptAs{accept, c.HTTP.Transport}, Timeout: c.HTTP.Timeout}}
-	return copied.Get(ctx, path, out)
+	if err := copied.Get(ctx, path, out); err != nil {
+		return fmt.Errorf("get a table: %w", err)
+	}
+	return nil
 }
 
 type acceptAs struct {
@@ -412,9 +420,9 @@ func (a acceptAs) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Accept", a.accept)
 	if a.next == nil {
-		return http.DefaultTransport.RoundTrip(r)
+		return http.DefaultTransport.RoundTrip(r) //nolint:wrapcheck // url.Error.Timeout asserts the type of what a RoundTripper returns
 	}
-	return a.next.RoundTrip(r)
+	return a.next.RoundTrip(r) //nolint:wrapcheck // url.Error.Timeout asserts the type of what a RoundTripper returns
 }
 
 func eachIn(e Env, file string, fn func(map[string]any) error) error {
@@ -423,7 +431,7 @@ func eachIn(e Env, file string, fn func(map[string]any) error) error {
 		return err
 	}
 	found := false
-	for _, doc := range strings.Split("\n"+string(b), "\n---") {
+	for doc := range strings.SplitSeq("\n"+string(b), "\n---") {
 		var obj map[string]any
 		if err := yaml.Unmarshal([]byte(doc), &obj); err != nil {
 			return fmt.Errorf("error parsing %s: %w", file, err)
@@ -472,20 +480,20 @@ func apply(ctx context.Context, e Env, o options, obj map[string]any) error {
 	}
 	applied, err := json.Marshal(obj)
 	if err != nil {
-		return err
+		return fmt.Errorf("encode %s: %w", r.named(name), err)
 	}
 	var current map[string]any
 	err = e.Client.Get(ctx, r.path(ns, name), &current)
 	if kube.IsNotFound(err) {
 		annotate(obj, string(applied))
 		if err := e.Client.Create(ctx, r.path(ns, "")+"?fieldValidation=Strict", obj, nil); err != nil {
-			return err
+			return fmt.Errorf("create %s: %w", r.named(name), err)
 		}
 		_, _ = fmt.Fprintln(e.Out, r.named(name)+" created")
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("get %s: %w", r.named(name), err)
 	}
 	var before map[string]any
 	annotations, _ := current["metadata"].(map[string]any)["annotations"].(map[string]any)
@@ -498,7 +506,7 @@ func apply(ctx context.Context, e Env, o options, obj map[string]any) error {
 	removed(before, obj)
 	annotate(obj, string(applied))
 	if err := e.Client.MergePatch(ctx, r.path(ns, name)+"?fieldValidation=Strict", obj, nil); err != nil {
-		return err
+		return fmt.Errorf("change %s: %w", r.named(name), err)
 	}
 	_, _ = fmt.Fprintln(e.Out, r.named(name)+" configured")
 	return nil
@@ -532,7 +540,7 @@ func removed(before, now map[string]any) {
 
 func remove(ctx context.Context, e Env, r resource, ns, name string) error {
 	if err := e.Client.Delete(ctx, r.path(ns, name)); err != nil {
-		return err
+		return fmt.Errorf("delete %s: %w", r.named(name), err)
 	}
 	group := strings.TrimSuffix(strings.ToLower(r.kind)+"."+r.group, ".")
 	where := " from " + ns + " namespace"
@@ -559,15 +567,16 @@ func label(ctx context.Context, e Env, o options, args []string) error {
 		return errors.New("name an object and a label, k=v or k-")
 	}
 	return each(objects, func(r resource, name string) error {
-		return change(ctx, e, r, o.namespace, name, map[string]any{"metadata": map[string]any{"labels": labels}}, "labeled")
+		return change(ctx, e, r.path(o.namespace, name), map[string]any{"metadata": map[string]any{"labels": labels}}, r.named(name)+" labeled")
 	})
 }
 
-func change(ctx context.Context, e Env, r resource, ns, name string, patch map[string]any, done string) error {
-	if err := e.Client.MergePatch(ctx, r.path(ns, name), patch, nil); err != nil {
-		return err
+// change patches the object at path and says that it is done.
+func change(ctx context.Context, e Env, path string, patch map[string]any, done string) error {
+	if err := e.Client.MergePatch(ctx, path, patch, nil); err != nil {
+		return fmt.Errorf("change the object: %w", err)
 	}
-	_, _ = fmt.Fprintln(e.Out, r.named(name)+" "+done)
+	_, _ = fmt.Fprintln(e.Out, done)
 	return nil
 }
 
@@ -588,7 +597,7 @@ func apiResources(ctx context.Context, e Env) error {
 		} `json:"groups"`
 	}
 	if err := e.Client.Get(ctx, "/apis", &groups); err != nil {
-		return err
+		return fmt.Errorf("list the API groups: %w", err)
 	}
 	versions := []string{"v1"}
 	for _, g := range groups.Groups {
@@ -603,7 +612,7 @@ func apiResources(ctx context.Context, e Env) error {
 		}
 		var l list
 		if err := e.Client.Get(ctx, path, &l); err != nil {
-			return err
+			return fmt.Errorf("list the types of %s: %w", v, err)
 		}
 		for _, r := range l.Resources {
 			if !strings.Contains(r.Name, "/") {
@@ -611,62 +620,73 @@ func apiResources(ctx context.Context, e Env) error {
 			}
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return fmt.Errorf("print the table: %w", err)
+	}
+	return nil
 }
 
 // plugin is kubectl uncontained.
 func plugin(ctx context.Context, e Env, o options, command, name string) error {
-	machines, runs := resources[0], resources[2]
 	switch command {
 	case "qr": // of any text, for the console
-		code, err := join.QR(name)
-		if err != nil {
-			return err
-		}
-		_, _ = fmt.Fprint(e.Out, code)
-		return nil
+		return printQR(e, name)
 	case "join":
-		token, err := enroll.Machine(ctx, e.Client, enroll.Options{Name: name, Expiration: o.expiration})
-		if err != nil {
-			return err
-		}
-		l := join.Link{Server: e.Server, Token: token, Name: name, CA: e.CA}
-		if o.server != "" {
-			l.Server = o.server
-		}
-		if o.noCA {
-			l.CA = nil
-		}
-		_, _ = fmt.Fprintln(e.Out, l)
-		if o.qr {
-			code, err := join.QR(l.String())
-			if err != nil {
-				return err
-			}
-			_, _ = fmt.Fprint(e.Out, code)
-		}
-		return nil
+		return joinLink(ctx, e, o, name)
 	case "move":
-		if o.to == "" {
-			return errUsage
-		}
-		if err := e.Client.Get(ctx, machines.path("", o.to), nil); err != nil {
-			return err
-		}
-		if err := e.Client.MergePatch(ctx, runs.path(o.namespace, name), map[string]any{"spec": map[string]any{"machineName": o.to}}, nil); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintf(e.Out, "run/%s moving to %s\n", name, o.to)
-		return nil
+		return move(ctx, e, o, name)
 	case "output":
-		var r api.Run
-		if err := e.Client.Get(ctx, runs.path(o.namespace, name), &r); err != nil {
-			return err
-		}
-		for _, l := range r.Status.Output {
-			_, _ = fmt.Fprintln(e.Out, l)
-		}
-		return nil
+		return output(ctx, e, o, name)
 	}
 	return errUsage
+}
+
+func printQR(e Env, text string) error {
+	code, err := join.QR(text)
+	if err != nil {
+		return fmt.Errorf("print the QR code: %w", err)
+	}
+	_, _ = fmt.Fprint(e.Out, code)
+	return nil
+}
+
+func joinLink(ctx context.Context, e Env, o options, name string) error {
+	token, err := enroll.Machine(ctx, e.Client, enroll.Options{Name: name, Expiration: o.expiration})
+	if err != nil {
+		return fmt.Errorf("enroll %s: %w", name, err)
+	}
+	l := join.Link{Server: e.Server, Token: token, Name: name, CA: e.CA}
+	if o.server != "" {
+		l.Server = o.server
+	}
+	if o.noCA {
+		l.CA = nil
+	}
+	_, _ = fmt.Fprintln(e.Out, l)
+	if o.qr {
+		return printQR(e, l.String())
+	}
+	return nil
+}
+
+func move(ctx context.Context, e Env, o options, run string) error {
+	if o.to == "" {
+		return errUsage
+	}
+	machines, runs := resources[0], resources[2]
+	if err := e.Client.Get(ctx, machines.path("", o.to), nil); err != nil {
+		return fmt.Errorf("get machine %s: %w", o.to, err)
+	}
+	return change(ctx, e, runs.path(o.namespace, run), map[string]any{"spec": map[string]any{"machineName": o.to}}, "run/"+run+" moving to "+o.to)
+}
+
+func output(ctx context.Context, e Env, o options, run string) error {
+	var r api.Run
+	if err := e.Client.Get(ctx, resources[2].path(o.namespace, run), &r); err != nil {
+		return fmt.Errorf("get run %s: %w", run, err)
+	}
+	for _, l := range r.Status.Output {
+		_, _ = fmt.Fprintln(e.Out, l)
+	}
+	return nil
 }

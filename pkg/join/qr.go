@@ -1,6 +1,7 @@
 package join
 
 import (
+	"fmt"
 	"strings"
 
 	"rsc.io/qr"
@@ -11,7 +12,7 @@ import (
 func QR(text string) (string, error) {
 	code, err := qr.Encode(text, qr.L)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("make a QR code: %w", err)
 	}
 	n := code.Size
 	at := func(x, y int) bool { return x >= 0 && y >= 0 && x < n && y < n && code.Black(x, y) }

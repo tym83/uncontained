@@ -166,7 +166,10 @@ func (a *Agent) register(ctx context.Context) error {
 }
 
 func (a *Agent) label(ctx context.Context) error {
-	return a.c.MergePatch(ctx, machinePath(a.o.Name), map[string]any{"metadata": map[string]any{"labels": a.labels()}}, nil)
+	if err := a.c.MergePatch(ctx, machinePath(a.o.Name), map[string]any{"metadata": map[string]any{"labels": a.labels()}}, nil); err != nil {
+		return fmt.Errorf("label the machine: %w", err)
+	}
+	return nil
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }

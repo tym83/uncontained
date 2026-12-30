@@ -22,7 +22,6 @@ import (
 type lab struct {
 	t     *testing.T
 	s     *Server
-	ctx   context.Context
 	files map[string]string
 }
 
@@ -32,11 +31,10 @@ func start(t *testing.T) *lab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	ctx := t.Context()
 	cfg := &rest.Config{Host: "http://lab", BearerToken: Admin, Transport: s.Transport()}
 	go func() { _ = controller.Run(ctx, cfg, controller.Options{Resync: 200 * time.Millisecond}) }()
-	return &lab{t, s, ctx, map[string]string{}}
+	return &lab{t, s, map[string]string{}}
 }
 
 func (l *lab) client(token string) *kube.Client {
@@ -47,13 +45,15 @@ func (l *lab) client(token string) *kube.Client {
 // kubectl returns the output and the exit code.
 func (l *lab) kubectl(line string) (string, int) {
 	var out bytes.Buffer
-	code := webctl.Run(l.ctx, webctl.Env{Client: l.client(Admin), Server: "http://lab", Out: &out, Err: &out,
+	code := webctl.Run(l.t.Context(), webctl.Env{
+		Client: l.client(Admin), Server: "http://lab", Out: &out, Err: &out,
 		Read: func(name string) ([]byte, error) {
 			if f, ok := l.files[name]; ok {
 				return []byte(f), nil
 			}
 			return nil, os.ErrNotExist
-		}}, strings.Fields(line))
+		},
+	}, strings.Fields(line))
 	return out.String(), code
 }
 
@@ -66,17 +66,18 @@ func (l *lab) ok(line string) string {
 	return out
 }
 
-func (l *lab) wait(line, want string) string {
+func (l *lab) wait(line, want string) {
 	l.t.Helper()
 	var out string
+	again := time.NewTicker(100 * time.Millisecond)
+	defer again.Stop()
 	for range 150 {
 		if out, _ = l.kubectl(line); strings.Contains(out, want) {
-			return out
+			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		<-again.C
 	}
 	l.t.Fatalf("%s never showed %q, the last was:\n%s", line, want, out)
-	return ""
 }
 
 // machine enrolls a machine and runs an agent for it until stop is called.
@@ -86,9 +87,11 @@ func (l *lab) machine(name string) (stop func()) {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	a := agent.New(l.client(link.Token), agent.Options{Name: link.Name, Heartbeat: 200 * time.Millisecond, LeaseDuration: 2 * time.Second,
-		StateDir: l.t.TempDir(), DisableTunnel: true, Logf: func(string, ...any) {}})
-	ctx, cancel := context.WithCancel(l.ctx)
+	a := agent.New(l.client(link.Token), agent.Options{
+		Name: link.Name, Heartbeat: 200 * time.Millisecond, LeaseDuration: 2 * time.Second,
+		StateDir: l.t.TempDir(), DisableTunnel: true, Logf: func(string, ...any) {},
+	})
+	ctx, cancel := context.WithCancel(l.t.Context())
 	done := make(chan struct{})
 	go func() { _ = a.Run(ctx); close(done) }()
 	stop = func() { cancel(); <-done }
@@ -162,13 +165,13 @@ func TestMachineMayChangeOnlyItself(t *testing.T) {
 	c := l.client(link.Token)
 	patch := map[string]any{"metadata": map[string]any{"labels": map[string]string{"a": "b"}}}
 	const machines = "/apis/uncontained.dev/v1alpha1/machines/"
-	if err := c.MergePatch(l.ctx, machines+"one", patch, nil); err != nil {
+	if err := c.MergePatch(t.Context(), machines+"one", patch, nil); err != nil {
 		t.Error(err)
 	}
-	if err := c.MergePatch(l.ctx, machines+"two", patch, nil); err == nil {
+	if err := c.MergePatch(t.Context(), machines+"two", patch, nil); err == nil {
 		t.Error("machine one changed machine two")
 	}
-	if err := l.client("wrong").Get(l.ctx, machines+"one", nil); err == nil {
+	if err := l.client("wrong").Get(t.Context(), machines+"one", nil); err == nil {
 		t.Error("a wrong token was accepted")
 	}
 }

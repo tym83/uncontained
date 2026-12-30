@@ -43,6 +43,12 @@ type schema struct {
 	Preserve   bool               `json:"x-kubernetes-preserve-unknown-fields"`
 }
 
+// Types of the values that a schema describes.
+const (
+	typeObject = "object"
+	typeString = "string"
+)
+
 const rbac = "rbac.authorization.k8s.io"
 
 func builtin() []*resource {
@@ -62,13 +68,13 @@ func builtin() []*resource {
 func custom() ([]*resource, error) {
 	files, err := fs.Glob(deploy.CRDs, "crds/*.yaml")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list the CRDs: %w", err)
 	}
 	var out []*resource
 	for _, f := range files {
 		b, err := deploy.CRDs.ReadFile(f)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		var crd struct {
 			Spec struct {
@@ -92,8 +98,10 @@ func custom() ([]*resource, error) {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
 		v := crd.Spec.Versions[0]
-		out = append(out, &resource{kind: crd.Spec.Names.Kind, group: crd.Spec.Group, version: v.Name, plural: crd.Spec.Names.Plural,
-			cluster: crd.Spec.Scope == "Cluster", status: true, short: crd.Spec.Names.ShortNames, columns: v.Columns, schema: v.Schema.OpenAPI})
+		out = append(out, &resource{
+			kind: crd.Spec.Names.Kind, group: crd.Spec.Group, version: v.Name, plural: crd.Spec.Names.Plural,
+			cluster: crd.Spec.Scope == "Cluster", status: true, short: crd.Spec.Names.ShortNames, columns: v.Columns, schema: v.Schema.OpenAPI,
+		})
 	}
 	return out, nil
 }
@@ -113,10 +121,10 @@ func (s *schema) check(path string, v any, p *problems) {
 		p.invalid = append(p.invalid, fmt.Sprintf("%s: Invalid value: %q: %s in body must be of type %s: %q", path, typeOf(v), path, want, typeOf(v)))
 	}
 	switch s.Type {
-	case "object":
+	case typeObject:
 		o, ok := v.(object)
 		if !ok {
-			wrong("object")
+			wrong(typeObject)
 			return
 		}
 		s.checkObject(path, o, p)
@@ -129,7 +137,7 @@ func (s *schema) check(path string, v any, p *problems) {
 		for i, item := range list {
 			s.Items.check(fmt.Sprintf("%s[%d]", path, i), item, p)
 		}
-	case "string", "boolean", "integer":
+	case typeString, "boolean", "integer":
 		if typeOf(v) != s.Type {
 			wrong(s.Type)
 			return
@@ -156,7 +164,7 @@ func (s *schema) checkObject(path string, o object, p *problems) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if path == "" && (name == "metadata" || name == "apiVersion" || name == "kind") {
+		if path == "" && (name == fieldMetadata || name == fieldAPIVersion || name == fieldKind) {
 			continue
 		}
 		if sub, ok := s.Properties[name]; ok {
@@ -172,7 +180,7 @@ func dotted(path, name string) string { return strings.TrimPrefix(path+"."+name,
 func typeOf(v any) string {
 	switch v := v.(type) {
 	case string:
-		return "string"
+		return typeString
 	case bool:
 		return "boolean"
 	case float64:
@@ -183,7 +191,7 @@ func typeOf(v any) string {
 	case []any:
 		return "array"
 	}
-	return "object"
+	return typeObject
 }
 
 // table prints objects as kubectl shows them.
@@ -192,10 +200,10 @@ func (r *resource) table(items []object, rv string) object {
 	if columns == nil {
 		columns = []column{{Name: "AGE", Type: "date", JSONPath: ".metadata.creationTimestamp"}}
 	}
-	columns = append([]column{{Name: "Name", Type: "string", JSONPath: ".metadata.name"}}, columns...)
+	columns = append([]column{{Name: "Name", Type: typeString, JSONPath: ".metadata.name"}}, columns...)
 	var definitions []object
 	for _, c := range columns {
-		definitions = append(definitions, object{"name": c.Name, "type": c.Type, "priority": c.Priority})
+		definitions = append(definitions, object{fieldName: c.Name, "type": c.Type, "priority": c.Priority})
 	}
 	rows := []object{}
 	for _, o := range items {
@@ -203,9 +211,9 @@ func (r *resource) table(items []object, rv string) object {
 		for i, c := range columns {
 			cells[i] = c.cell(o)
 		}
-		rows = append(rows, object{"cells": cells, "object": object{"kind": "PartialObjectMetadata", "apiVersion": "meta.k8s.io/v1", "metadata": o["metadata"]}})
+		rows = append(rows, object{"cells": cells, "object": object{fieldKind: "PartialObjectMetadata", fieldAPIVersion: "meta.k8s.io/v1", fieldMetadata: o[fieldMetadata]}})
 	}
-	return object{"kind": "Table", "apiVersion": "meta.k8s.io/v1", "metadata": object{"resourceVersion": rv}, "columnDefinitions": definitions, "rows": rows}
+	return object{fieldKind: "Table", fieldAPIVersion: "meta.k8s.io/v1", fieldMetadata: object{fieldVersion: rv}, "columnDefinitions": definitions, "rows": rows}
 }
 
 func (c column) cell(o object) any {

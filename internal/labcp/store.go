@@ -24,8 +24,25 @@ import (
 
 type object = map[string]any
 
+// Fields that the server reads or sets.
+const (
+	fieldKind       = "kind"
+	fieldAPIVersion = "apiVersion"
+	fieldMetadata   = "metadata"
+	fieldName       = "name"
+	fieldVersion    = "resourceVersion"
+	fieldStatus     = "status"
+)
+
+// Kinds of events.
+const (
+	added    = "ADDED"
+	modified = "MODIFIED"
+	deleted  = "DELETED"
+)
+
 type event struct {
-	kind   string // ADDED, MODIFIED or DELETED
+	kind   string // added, modified or deleted
 	key    key
 	object []byte
 	rv     int64
@@ -57,10 +74,10 @@ func decode(b []byte) object {
 }
 
 func meta(o object) object {
-	m, ok := o["metadata"].(object)
+	m, ok := o[fieldMetadata].(object)
 	if !ok {
 		m = object{}
-		o["metadata"] = m
+		o[fieldMetadata] = m
 	}
 	return m
 }
@@ -119,12 +136,12 @@ func (s *store) update(k key, fn func(old object) (object, error)) (object, erro
 	if err != nil {
 		return nil, err
 	}
-	m, kind, was := meta(o), "ADDED", labels.Set{}
+	m, kind, was := meta(o), added, labels.Set{}
 	if before != nil {
-		kind, was = "MODIFIED", labelsOf(before)
+		kind, was = modified, labelsOf(before)
 		b := meta(before)
 		m["uid"], m["creationTimestamp"], m["generation"] = b["uid"], b["creationTimestamp"], b["generation"]
-		m["resourceVersion"] = b["resourceVersion"]
+		m[fieldVersion] = b[fieldVersion]
 		if same(before, o) {
 			return before, nil
 		}
@@ -134,7 +151,7 @@ func (s *store) update(k key, fn func(old object) (object, error)) (object, erro
 	} else {
 		m["uid"], m["creationTimestamp"], m["generation"] = string(uuid.NewUUID()), time.Now().UTC().Format(time.RFC3339), 1
 	}
-	m["name"] = k.name
+	m[fieldName] = k.name
 	if k.namespace != "" {
 		m["namespace"] = k.namespace
 	}
@@ -150,9 +167,9 @@ func same(a, b any) bool {
 // record stores the object and tells the watchers; the lock is held.
 func (s *store) record(kind string, k key, o object, before labels.Set) object {
 	s.rv++
-	meta(o)["resourceVersion"] = strconv.FormatInt(s.rv, 10)
+	meta(o)[fieldVersion] = strconv.FormatInt(s.rv, 10)
 	b, _ := json.Marshal(o)
-	if kind == "DELETED" {
+	if kind == deleted {
 		delete(s.objects, k)
 	} else {
 		s.objects[k] = b
@@ -184,7 +201,7 @@ func (s *store) removeLocked(k key) object {
 	}
 	o := decode(b)
 	uid := meta(o)["uid"]
-	gone := s.record("DELETED", k, o, labelsOf(o))
+	gone := s.record(deleted, k, o, labelsOf(o))
 	for other, b := range maps.Clone(s.objects) {
 		refs, _ := meta(decode(b))["ownerReferences"].([]any)
 		for _, r := range refs {

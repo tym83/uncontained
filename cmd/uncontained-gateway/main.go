@@ -20,6 +20,12 @@ import (
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
+	if err := command(); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+func command() error {
 	if len(os.Args) < 2 {
 		usage()
 	}
@@ -53,9 +59,7 @@ func main() {
 		usage()
 	}
 	_ = fs.Parse(os.Args[2:])
-	if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-		log.Fatal(err)
-	}
+	return run(ctx)
 }
 
 func usage() {

@@ -32,7 +32,7 @@ func newGateway(t *testing.T, started *bool) http.Handler {
 		} else if !*started && strings.HasPrefix(r.URL.Path, "/apis/uncontained.dev") {
 			w.WriteHeader(http.StatusNotFound)
 		}
-		_, _ = io.WriteString(w, "backend "+r.URL.Path)
+		_, _ = io.WriteString(w, "backend "+r.URL.Path) //nolint:gosec // a test backend whose answer only this test reads, no browser
 	}))
 	t.Cleanup(backend.Close)
 	dir := t.TempDir()
@@ -40,8 +40,10 @@ func newGateway(t *testing.T, started *bool) http.Handler {
 	write(t, filepath.Join(dir, "site/console/index.html"), "the console")
 	write(t, filepath.Join(dir, "site/shared/a.wasm"), "plain")
 	write(t, filepath.Join(dir, "site/shared/a.wasm.gz"), "packed")
-	g := &gateway{backend: backend.URL, caFile: write(t, filepath.Join(dir, "ca.crt"), ca), site: filepath.Join(dir, "site"),
-		tokenFile: write(t, filepath.Join(dir, "token"), "secret\n"), server: "https://cp.example.org", trusted: true}
+	g := &gateway{
+		backend: backend.URL, caFile: write(t, filepath.Join(dir, "ca.crt"), ca), site: filepath.Join(dir, "site"),
+		tokenFile: write(t, filepath.Join(dir, "token"), "secret\n"), server: "https://cp.example.org", trusted: true,
+	}
 	h, err := g.handler()
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +55,7 @@ func TestHandler(t *testing.T) {
 	started := false
 	h := newGateway(t, &started)
 	get := func(path string, header ...string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		if len(header) == 2 && header[0] != "" {
 			r.Header.Set(header[0], header[1])
 		}

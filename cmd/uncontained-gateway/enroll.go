@@ -29,11 +29,11 @@ func (e *enroller) run(ctx context.Context) error {
 	}
 	cfg, err := kube.LoadConfig(e.server, "", e.tokenFile, e.caFile, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("read the token and the CA: %w", err)
 	}
 	admin, err := kube.New(cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("the CA of the control plane: %w", err)
 	}
 	var token string
 	var renew time.Time
@@ -74,5 +74,8 @@ func replace(name, content string) error {
 	if err := os.WriteFile(name+".new", []byte(content), 0o640); err != nil { //nolint:gosec // the agent has another user and the same group
 		return fmt.Errorf("write the token: %w", err)
 	}
-	return os.Rename(name+".new", name)
+	if err := os.Rename(name+".new", name); err != nil {
+		return fmt.Errorf("replace the token: %w", err)
+	}
+	return nil
 }

@@ -36,7 +36,7 @@ func (g *gateway) serve(ctx context.Context) error {
 		log.Printf("waiting for the certificates in %s", g.dir)
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("wait for the certificates: %w", ctx.Err())
 		case <-time.After(time.Second):
 		}
 	}
@@ -44,11 +44,13 @@ func (g *gateway) serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s := &http.Server{Addr: g.listen, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	s := &http.Server{
+		Addr: g.listen, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+	}
 	go func() {
 		<-ctx.Done()
-		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if s.Shutdown(stop) != nil {
 			_ = s.Close() // open watches
@@ -59,7 +61,7 @@ func (g *gateway) serve(ctx context.Context) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
-	return err
+	return fmt.Errorf("serve: %w", err)
 }
 
 func exists(name string) bool {
@@ -74,7 +76,7 @@ func (g *gateway) handler() (http.Handler, error) {
 	}
 	ca, err := os.ReadFile(g.caFile)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the CA of the backend: %w", err)
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
@@ -138,7 +140,7 @@ func (g *gateway) ready(ctx context.Context, client *http.Client) error {
 	} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.backend+p, nil)
 		if err != nil {
-			return err
+			return fmt.Errorf("backend: %w", err)
 		}
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 		resp, err := client.Do(req)
@@ -153,9 +155,13 @@ func (g *gateway) ready(ctx context.Context, client *http.Client) error {
 	return nil
 }
 
-// files serves a directory, and the .gz file next to a file to a browser
-// that takes it.
+// files serves a directory and nothing outside it, and the .gz file next to a
+// file to a browser that takes it.
 type files struct{ dir string }
+
+func (f files) open(name string) (*os.File, error) {
+	return os.OpenInRoot(f.dir, strings.TrimPrefix(name, "/")) //nolint:wrapcheck // the caller answers 404 to any error and shows none
+}
 
 func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -167,8 +173,13 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasSuffix(r.URL.Path, "/") {
 		name = path.Join(name, "index.html")
 	}
-	full := filepath.Join(f.dir, filepath.FromSlash(name))
-	info, err := os.Stat(full)
+	file, err := f.open(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
 	if err != nil || info.IsDir() {
 		http.NotFound(w, r)
 		return
@@ -181,16 +192,13 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case ".yaml":
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 	}
-	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && exists(full+".gz") {
-		h.Set("Content-Encoding", "gzip")
-		h.Set("Vary", "Accept-Encoding")
-		full += ".gz"
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if packed, err := f.open(name + ".gz"); err == nil {
+			defer func() { _ = packed.Close() }()
+			h.Set("Content-Encoding", "gzip")
+			h.Set("Vary", "Accept-Encoding")
+			file = packed
+		}
 	}
-	file, err := os.Open(full) //nolint:gosec // the path is cleaned and stays under the site
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer func() { _ = file.Close() }()
 	http.ServeContent(w, r, name, info.ModTime(), file)
 }

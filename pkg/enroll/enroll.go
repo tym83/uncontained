@@ -30,16 +30,24 @@ const (
 	systemNS  = "/namespaces/" + api.SystemNamespace
 )
 
+// Fields of the objects made here.
+const (
+	fieldKind       = "kind"
+	fieldAPIVersion = "apiVersion"
+	fieldMetadata   = "metadata"
+	fieldName       = "name"
+)
+
 type object = map[string]any
 
 // Machine enrolls a machine and returns its token. What exists already is
 // left as it is, so a second call only makes another token.
 func Machine(ctx context.Context, c *kube.Client, o Options) (string, error) {
 	sa, role := "machine-"+o.Name, "uncontained:machine:"+o.Name
-	subjects := []object{{"kind": "ServiceAccount", "name": sa, "namespace": api.SystemNamespace}}
+	subjects := []object{{fieldKind: "ServiceAccount", fieldName: sa, "namespace": api.SystemNamespace}}
 	var user []step
 	if o.BindUser != "" {
-		subject := object{"apiGroup": rbacGroup, "kind": "User", "name": o.BindUser}
+		subject := object{"apiGroup": rbacGroup, fieldKind: "User", fieldName: o.BindUser}
 		subjects = append(subjects, subject)
 		// Shared rules for every agent, which ServiceAccounts get by group.
 		user = []step{{rbacPath + "/clusterrolebindings", binding("ClusterRoleBinding", "ClusterRole",
@@ -47,24 +55,24 @@ func Machine(ctx context.Context, c *kube.Client, o Options) (string, error) {
 	}
 	verbs := []string{"get", "update", "patch"}
 	steps := append([]step{
-		{"/api/v1" + systemNS + "/serviceaccounts", object{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": object{"name": sa}}},
-		{"/apis/" + api.APIVersion + "/machines", object{"apiVersion": api.APIVersion, "kind": "Machine", "metadata": object{"name": o.Name}}},
-		{"/apis/coordination.k8s.io/v1" + systemNS + "/leases", object{"apiVersion": "coordination.k8s.io/v1", "kind": "Lease", "metadata": object{"name": o.Name}}},
-		{rbacPath + "/clusterroles", object{"apiVersion": rbacGroup + "/v1", "kind": "ClusterRole", "metadata": object{"name": role}, "rules": []object{
+		{"/api/v1" + systemNS + "/serviceaccounts", object{fieldAPIVersion: "v1", fieldKind: "ServiceAccount", fieldMetadata: object{fieldName: sa}}},
+		{"/apis/" + api.APIVersion + "/machines", object{fieldAPIVersion: api.APIVersion, fieldKind: "Machine", fieldMetadata: object{fieldName: o.Name}}},
+		{"/apis/coordination.k8s.io/v1" + systemNS + "/leases", object{fieldAPIVersion: "coordination.k8s.io/v1", fieldKind: "Lease", fieldMetadata: object{fieldName: o.Name}}},
+		{rbacPath + "/clusterroles", object{fieldAPIVersion: rbacGroup + "/v1", fieldKind: "ClusterRole", fieldMetadata: object{fieldName: role}, "rules": []object{
 			{"apiGroups": []string{api.Group}, "resources": []string{"machines", "machines/status"}, "resourceNames": []string{o.Name}, "verbs": verbs},
 		}}},
 		{rbacPath + "/clusterrolebindings", binding("ClusterRoleBinding", "ClusterRole", role, role, subjects)},
-		{rbacPath + systemNS + "/roles", object{"apiVersion": rbacGroup + "/v1", "kind": "Role", "metadata": object{"name": role}, "rules": []object{
+		{rbacPath + systemNS + "/roles", object{fieldAPIVersion: rbacGroup + "/v1", fieldKind: "Role", fieldMetadata: object{fieldName: role}, "rules": []object{
 			{"apiGroups": []string{"coordination.k8s.io"}, "resources": []string{"leases"}, "resourceNames": []string{o.Name}, "verbs": verbs},
 		}}},
 		{rbacPath + systemNS + "/rolebindings", binding("RoleBinding", "Role", role, role, subjects)},
 	}, user...)
 	for _, s := range steps {
 		if err := c.Create(ctx, s.path, s.object, nil); err != nil && !kube.IsAlreadyExists(err) {
-			return "", fmt.Errorf("create the %v of the machine: %w", s.object["kind"], err)
+			return "", fmt.Errorf("create the %v of the machine: %w", s.object[fieldKind], err)
 		}
 	}
-	request := object{"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": object{"expirationSeconds": int64(o.Expiration.Seconds())}}
+	request := object{fieldAPIVersion: "authentication.k8s.io/v1", fieldKind: "TokenRequest", "spec": object{"expirationSeconds": int64(o.Expiration.Seconds())}}
 	var answer struct {
 		Status struct {
 			Token string `json:"token"`
@@ -82,6 +90,8 @@ type step struct {
 }
 
 func binding(kind, roleKind, name, role string, subjects []object) object {
-	return object{"apiVersion": rbacGroup + "/v1", "kind": kind, "metadata": object{"name": name},
-		"roleRef": object{"apiGroup": rbacGroup, "kind": roleKind, "name": role}, "subjects": subjects}
+	return object{
+		fieldAPIVersion: rbacGroup + "/v1", fieldKind: kind, fieldMetadata: object{fieldName: name},
+		"roleRef": object{"apiGroup": rbacGroup, fieldKind: roleKind, fieldName: role}, "subjects": subjects,
+	}
 }

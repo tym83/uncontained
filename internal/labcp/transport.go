@@ -1,6 +1,7 @@
 package labcp
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -28,7 +29,7 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 	case <-w.started:
 	case <-r.Context().Done():
 		_ = body.CloseWithError(r.Context().Err())
-		return nil, r.Context().Err()
+		return nil, r.Context().Err() //nolint:wrapcheck // url.Error.Timeout asserts the type of what a RoundTripper returns
 	}
 	stop := make(chan struct{})
 	go func() {
@@ -38,8 +39,10 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 		case <-stop:
 		}
 	}()
-	return &http.Response{Status: http.StatusText(w.code), StatusCode: w.code, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
-		Header: w.header, Body: &pipeBody{body, stop, sync.Once{}}, ContentLength: -1, Request: r}, nil
+	return &http.Response{
+		Status: http.StatusText(w.code), StatusCode: w.code, Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+		Header: w.header, Body: &pipeBody{body, stop, sync.Once{}}, ContentLength: -1, Request: r,
+	}, nil
 }
 
 type pipeBody struct {
@@ -50,7 +53,10 @@ type pipeBody struct {
 
 func (b *pipeBody) Close() error {
 	b.once.Do(func() { close(b.stop) })
-	return b.PipeReader.Close()
+	if err := b.PipeReader.Close(); err != nil {
+		return fmt.Errorf("close the answer: %w", err)
+	}
+	return nil
 }
 
 type pipeWriter struct {
@@ -73,7 +79,11 @@ func (w *pipeWriter) WriteHeader(code int) {
 
 func (w *pipeWriter) Write(b []byte) (int, error) {
 	w.WriteHeader(http.StatusOK)
-	return w.out.Write(b)
+	n, err := w.out.Write(b)
+	if err != nil {
+		return n, fmt.Errorf("write the answer: %w", err)
+	}
+	return n, nil
 }
 
 func (w *pipeWriter) Flush() { w.WriteHeader(http.StatusOK) }
