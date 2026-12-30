@@ -1,0 +1,18 @@
+# Entry of the community index. cozypkg accepts these eight fields and no
+# others, so what kind of entry it is, is said with tags.
+name: uncontained
+ociRef: oci://ghcr.io/tym83/uncontained/catalog
+version: v0.3.0
+description: Kubernetes API without containers for computers of any system and browser tabs, with a handbook and browser labs
+homepage: https://github.com/tym83/uncontained
+maintainer: tym83
+tags:
+  - infrastructure-research
+  - kubernetes
+  - webassembly
+  - edge
+  - education
+  - lab
+signing:
+  identity: https://github.com/tym83/uncontained/.github/workflows/publish.yml@refs/heads/main
+  issuer: https://token.actions.githubusercontent.com

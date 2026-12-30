@@ -126,6 +126,10 @@ func IsAlreadyExists(err error) bool {
 }
 func IsGone(err error) bool { return code(err) == http.StatusGone }
 
+// IsStatus reports whether the API server answered with an error, as opposed
+// to a connection that failed.
+func IsStatus(err error) bool { return code(err) != 0 }
+
 func code(err error) int {
 	var se *StatusError
 	if errors.As(err, &se) {

@@ -1,0 +1,23 @@
+{{- $pages := .Files.Glob "site/*" }}
+{{- if not $pages }}
+{{- fail "uncontained-handbook: no pages in the chart; marketplace/tools/stage.sh puts them there" }}
+{{- end }}
+{{- $lab := printf "location ^~ /lab/ { return 302 %s; }" .Values.labURL }}
+{{- $config := include "static-site.config" (dict "root" . "home" "/handbook/" "extra" $lab) }}
+{{ $config }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-pages
+  labels:
+    {{- include "static-site.labels" . | nindent 4 }}
+data:
+  {{- $pages.AsConfig | nindent 2 }}
+---
+{{ include "static-site.deployment" (dict "root" . "ready" "/handbook/"
+  "checksum" (printf "%s%s" $config $pages.AsConfig | sha256sum)
+  "mounts" (list (dict "name" "pages" "mountPath" "/site/handbook" "readOnly" true))
+  "volumes" (list (dict "name" "pages" "configMap" (dict "name" (printf "%s-pages" .Release.Name))))) }}
+---
+{{ include "static-site.service" . }}

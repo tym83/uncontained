@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  --ink: light-dark(#1c1b22, #ecebf2);
+  --soft: light-dark(#5b5966, #a9a7b6);
+  --page: light-dark(#fafbfb, #14191b);
+  --line: light-dark(#d2d8d9, #37413f);
+  --accent: light-dark(#0e5a63, #7ed0da);
+}
+* { box-sizing: border-box; }
+body { display: grid; grid-template: "header header" auto "chapters main" 1fr / 14rem minmax(0, 46rem); gap: 1.5rem 3rem; max-width: 66rem; margin: 0 auto; padding: 1.25rem clamp(1rem, 3vw, 2.5rem) 4rem; background: var(--page); color: var(--ink); font: 1.0625rem/1.6 system-ui, sans-serif; }
+header { grid-area: header; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 2rem; padding-bottom: .75rem; border-bottom: 1px solid var(--line); }
+header nav a { margin-left: 1rem; }
+.book { color: inherit; font-weight: 700; text-decoration: none; }
+.chapters { grid-area: chapters; font-size: 1rem; }
+.chapters ol { position: sticky; top: 1rem; margin: 0; padding: 0; list-style: none; }
+.chapters a { display: block; padding: .3rem 0; color: var(--soft); text-decoration: none; }
+.chapters a[aria-current], .chapters a:hover { color: var(--accent); }
+.chapters a[aria-current] { font-weight: 600; }
+main { grid-area: main; min-width: 0; }
+main > :first-child { margin-top: 0; }
+h1, h2, h3 { line-height: 1.25; text-wrap: balance; }
+h2 { margin: 2.25rem 0 .75rem; font-size: 1.5rem; }
+h3 { margin: 1.75rem 0 .5rem; font-size: 1.15rem; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .875em; }
+code { overflow-wrap: anywhere; }
+pre { overflow-x: auto; padding: 1rem; border-radius: .35rem; background: #1b1a21; color: #ecebf2; line-height: 1.45; }
+pre code { overflow-wrap: normal; font-size: 1em; }
+table { display: block; overflow-x: auto; border-collapse: collapse; font-size: .95rem; }
+th, td { padding: .5rem 1rem .5rem 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.next { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+@media (max-width: 52rem) {
+  body { grid-template: "header" auto "chapters" auto "main" 1fr / minmax(0, 1fr); gap: 1rem; }
+  .chapters ol { position: static; columns: 2; }
+  .chapters a { padding: .5rem 0; }
+}

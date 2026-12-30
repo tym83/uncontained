@@ -1,0 +1,38 @@
+# The catalog of uncontained. The unit of installation is this repository: one
+# OCI artifact, whose tag is its version.
+#
+# There is one variant. An artifact is called <source>-<variant>-<component>,
+# and the references in the ApplicationDefinitions and in the workbench are
+# made of these names.
+apiVersion: cozystack.io/v1alpha1
+kind: PackageSource
+metadata:
+  name: uncontained.apps
+spec:
+  sourceRef:
+    kind: OCIRepository
+    name: uncontained
+    namespace: cozy-system
+    path: /
+  variants:
+    - name: default
+      dependsOn:
+        # Has the CRD of the ApplicationDefinitions in uncontained-rd.
+        - cozystack.cozystack-engine
+      components:
+        # Without an install block a component is published and not installed:
+        # tenants order the applications from the catalog.
+        - name: uncontained
+          path: apps/uncontained
+        - name: uncontained-handbook
+          path: apps/uncontained-handbook
+        - name: uncontained-lab
+          path: apps/uncontained-lab
+        - name: uncontained-workbench
+          path: apps/uncontained-workbench
+        # The catalog entries themselves are installed once.
+        - name: uncontained-rd
+          path: system/uncontained-rd
+          install:
+            namespace: cozy-system
+            releaseName: uncontained-rd

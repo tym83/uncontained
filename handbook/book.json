@@ -1,0 +1,18 @@
+{
+  "title": "uncontained",
+  "repository": "https://github.com/tym83/uncontained",
+  "chapters": [
+    {"slug": "index", "title": "What it is", "source": "README.md", "sections": ["", "API"]},
+    {"slug": "start", "title": "Quick start", "source": "README.md", "sections": ["Quick start", "Moving work between machines"]},
+    {"slug": "install", "title": "Installing", "source": "INSTALL.md"},
+    {"slug": "cozystack", "title": "The catalog", "source": "marketplace/README.md"},
+    {"slug": "interfaces", "title": "Interfaces", "source": "docs/interfaces.md"},
+    {"slug": "android", "title": "Android", "source": "docs/android.md"},
+    {"slug": "github", "title": "GitHub runners", "source": "docs/github-oidc.md"},
+    {"slug": "images", "title": "Images on every system", "source": "docs/portability-matrix.md"},
+    {"slug": "module", "title": "The container module", "source": "docs/resource-delegation.md"},
+    {"slug": "ports", "title": "Ports of the control plane", "source": "docs/portability.md"},
+    {"slug": "overhead", "title": "Overhead", "source": "docs/overhead.md"}
+  ],
+  "leftOut": ["README.md#Install in Cozystack", "README.md#Demo", "README.md#Building", "README.md#License"]
+}

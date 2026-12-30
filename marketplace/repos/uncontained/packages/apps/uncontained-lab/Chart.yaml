@@ -1,0 +1,6 @@
+apiVersion: v2
+name: uncontained-lab
+description: Browser exercises with uncontained
+icon: /logos/uncontained-lab.svg
+type: application
+version: 0.0.0 # stage.sh sets it to the version of the catalog

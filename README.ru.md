@@ -1,6 +1,7 @@
 # uncontained
 
 API Kubernetes без контейнеров, на любой операционной системе.
+[Установите его](INSTALL.ru.md) на свой компьютер, в любой Kubernetes или в Cozystack.
 
 В Kubernetes 1.37 в качестве альфа-примера входит *generic control plane*
 ([KEP-4080](https://github.com/kubernetes/enhancements/issues/4080),
@@ -9,7 +10,7 @@ API Kubernetes без контейнеров, на любой операцион
 но без подов, нод и сервисов. На нём построены три компонента uncontained.
 
 - `uncontained-apiserver` — этот пример, дополненный встроенным etcd и
-  собственными сертификатами и токенами, так что вся управляющая плоскость
+  собственными сертификатами и токенами, так что весь control plane
   умещается в один бинарный файл. Внутри него работают оба контроллера,
   которые generic control plane оставляет от kube-controller-manager
   (сборщик мусора и контроллер пространств имён), и контроллер uncontained.
@@ -45,8 +46,13 @@ API Kubernetes без контейнеров, на любой операцион
 
 ## Быстрый старт
 
+Весь путь от скачивания программ до первой машины описан в [INSTALL.ru.md](INSTALL.ru.md): на
+своём компьютере, в любом Kubernetes и в Cozystack. Чтобы попробовать uncontained без
+установки, откройте [упражнения](https://tym83.github.io/uncontained/lab/): в них и control
+plane, и машины находятся на странице вашего браузера.
+
 ```sh
-# Управляющая плоскость: сертификаты, токены и etcd создаются при первом запуске.
+# Control plane: сертификаты, токены и etcd создаются при первом запуске.
 uncontained-apiserver --data-dir ./data --embedded-etcd-dir ./etcd --tls-san cp.example.com
 export KUBECONFIG=./data/admin.kubeconfig
 kubectl api-resources            # ни подов, ни нод, ни сервисов
@@ -78,6 +84,37 @@ Run каждые `state.intervalSeconds` секунд и в момент пер�
 открывает их заново на следующей машине. Это контрольные точки на уровне
 приложения, а не живая миграция процесса.
 
+## Установка в Cozystack
+
+uncontained — это и каталог из четырёх приложений для [Cozystack](https://cozystack.io),
+платформы для построения облаков. Администратор подключает его один раз:
+
+```sh
+cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0
+cozypkg add uncontained.apps
+```
+
+После этого тенант заказывает control plane в панели или манифестом:
+
+```yaml
+apiVersion: apps.cozystack.io/v1alpha1
+kind: Uncontained
+metadata:
+  name: demo
+  namespace: tenant-example
+spec:
+  host: uncontained.example.org
+  linuxMachines: 2
+```
+
+В заказ входят control plane, веб-консоль и машины с Linux. Вкладка браузера становится
+машиной прямо из консоли:
+
+![Консоль: в кластере две машины с Linux и эта вкладка браузера, в которой работает программа на WebAssembly](docs/img/console.png)
+
+Все шаги описаны в [INSTALL.ru.md](INSTALL.ru.md#в-cozystack), а приложения, их параметры и
+сертификаты, которые видят машины, — в [marketplace/README.ru.md](marketplace/README.ru.md).
+
 ## Демонстрация
 
 Записи сделаны на стенде, где собраны виртуальные машины в кластере
@@ -105,7 +142,7 @@ NAT и раннеры GitHub с Windows и macOS. Для каждой запис
 
 | Запись | Что доказывает |
 |---|---|
-| [r3-01-machines](docs/casts/r3-01-machines.gif) | один и тот же агент подключает к управляющему слою девять машин на восьми операционных системах |
+| [r3-01-machines](docs/casts/r3-01-machines.gif) | один и тот же агент подключает к control plane девять машин на восьми операционных системах |
 | [r3-02-hello](docs/casts/r3-02-hello.gif) | один kubectl apply запускает одну и ту же задачу на каждой ОС |
 | [r3-03-platforms](docs/casts/r3-03-platforms.gif) | каждая машина получает лучшую сборку из тех, что может запустить: нативную, если она есть, иначе WebAssembly |
 | [r3-04-cross-compile](docs/casts/r3-04-cross-compile.gif) | агент собирается под двенадцать платформ, а по журналу видно, где останавливается сборка штатного API-сервера |
@@ -140,7 +177,7 @@ NAT и раннеры GitHub с Windows и macOS. Для каждой запис
 |---|---|
 | [r7-01-core-alone](docs/casts/r7-01-core-alone.gif) | ядро без модулей: ни подов, ни нод, ни сервисов, и мало процессов |
 | [r7-02-install-module](docs/casts/r7-02-install-module.gif) | один kubectl apply устанавливает штатный модуль контейнеров за ядром |
-| [r7-03-workloads](docs/casts/r7-03-workloads.gif) | немодифицированные kubelet, планировщик, менеджер контроллеров и kubectl работают через ядро |
+| [r7-03-workloads](docs/casts/r7-03-workloads.gif) | немодифицированные kubelet, скедулер, менеджер контроллеров и kubectl работают через ядро |
 | [r7-04-remove-module](docs/casts/r7-04-remove-module.gif) | после удаления модуля пропадают поды и сервисы, а ядро и его программы продолжают работать |
 | [r7-05-two-modules](docs/casts/r7-05-two-modules.gif) | две реализации API подов рядом: штатный kubelet и unc-node-provider |
 
@@ -148,8 +185,8 @@ NAT и раннеры GitHub с Windows и macOS. Для каждой запис
 
 | Запись | Что доказывает |
 |---|---|
-| [p-01-apiserver-everywhere](docs/casts/p-01-apiserver-everywhere.gif) | управляющий слой со встроенным etcd работает на FreeBSD, OpenBSD, NetBSD и illumos |
-| [p-02-plan9-control-plane](docs/casts/p-02-plan9-control-plane.gif) | управляющий слой работает на 9front, и к нему подключаются агенты Linux и Plan 9 |
+| [p-01-apiserver-everywhere](docs/casts/p-01-apiserver-everywhere.gif) | control plane со встроенным etcd работает на FreeBSD, OpenBSD, NetBSD и illumos |
+| [p-02-plan9-control-plane](docs/casts/p-02-plan9-control-plane.gif) | control plane работает на 9front, и к нему подключаются агенты Linux и Plan 9 |
 
 Подробнее: [Android](docs/android.ru.md),
 [раннеры GitHub без секретов](docs/github-oidc.md),

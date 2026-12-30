@@ -1,0 +1,5 @@
+apiVersion: v2
+name: uncontained-rd
+description: Catalog entries of uncontained
+type: application
+version: 0.0.0 # stage.sh sets it to the version of the catalog

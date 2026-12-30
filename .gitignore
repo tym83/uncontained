@@ -7,3 +7,8 @@
 hack/stand/secrets/
 hack/stand/bin/
 /.ports/
+/_output/
+/_site/
+node_modules/
+web/test/test-results/
+__pycache__/

@@ -31,10 +31,15 @@ const maxCheckpoint = 64 << 10
 // restart policy and reports its status.
 type supervisor struct {
 	a   *Agent
-	run api.Run
 	out *ring
 
+	// placed is the Run as the agent first saw it; it never changes. run
+	// belongs to the goroutine of run_, which refreshes it: other goroutines
+	// use placed and uid.
+	placed, run api.Run
+
 	mu       sync.Mutex
+	runUID   string // of run, for other goroutines
 	ph       string
 	proc     process
 	stopping bool
@@ -46,13 +51,28 @@ type supervisor struct {
 }
 
 func newSupervisor(a *Agent, r api.Run) *supervisor {
-	return &supervisor{a: a, run: r, out: newRing(20), ph: api.PhasePending, done: make(chan struct{})}
+	return &supervisor{a: a, placed: r, run: r, runUID: r.UID, out: newRing(20), ph: api.PhasePending, done: make(chan struct{})}
 }
 
 func (s *supervisor) phase() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.ph
+}
+
+// uid is the UID of the Run that the supervisor runs.
+func (s *supervisor) uid() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runUID
+}
+
+// refresh replaces the Run with a newer reading of it.
+func (s *supervisor) refresh(r api.Run) {
+	s.run = r
+	s.mu.Lock()
+	s.runUID = r.UID
+	s.mu.Unlock()
 }
 
 func (s *supervisor) setPhase(p string) {
@@ -93,7 +113,7 @@ func (s *supervisor) mine(r *api.Run) bool {
 }
 
 func (s *supervisor) logf(format string, args ...any) {
-	s.a.o.Logf("run %s/%s: "+format, append([]any{s.run.Namespace, s.run.Name}, args...)...)
+	s.a.o.Logf("run %s/%s: "+format, append([]any{s.placed.Namespace, s.placed.Name}, args...)...)
 }
 
 // run_ is the supervisor's main loop.
@@ -112,7 +132,7 @@ func (s *supervisor) run_(parent context.Context) {
 	var restore []byte
 	var current api.Run
 	if err := s.a.c.Get(ctx, runPath(s.run), &current); err == nil {
-		s.run = current
+		s.refresh(current)
 		if cp := current.Status.Checkpoint; cp != nil && cp.Data != "" {
 			if b, err := base64.StdEncoding.DecodeString(cp.Data); err == nil {
 				restore = b

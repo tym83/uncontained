@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="{{ .Lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ .Title }} · {{ .Book }}</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <a class="book" href="{{ (index .Chapters 0).Href }}">{{ .Book }}</a>
+  <nav aria-label="{{ .Book }}"><a href="../lab/">Lab</a> <a href="{{ .Repository }}">GitHub</a>{{ with .Other }} <a href="{{ .Href }}">{{ .Text }}</a>{{ end }}</nav>
+</header>
+<nav class="chapters" aria-label="Chapters">
+  <ol>{{ range .Chapters }}
+    <li><a href="{{ .Href }}"{{ if eq .Href $.Current }} aria-current="page"{{ end }}>{{ .Text }}</a></li>{{ end }}
+  </ol>
+</nav>
+<main>
+{{ .Body }}
+{{ with .Next }}<p class="next"><a href="{{ .Href }}">{{ .Text }} →</a></p>{{ end }}
+</main>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{{- $site := dict "tls" .Values.tls "ingressClassName" .Values.ingressClassName }}
+{{- /* What the platform tells an application about its tenant, passed on. */}}
+{{- $_ := set $site "_namespace" (pick (.Values._namespace | default dict) "ingress") }}
+{{- $_ := set $site "_cluster" (pick (.Values._cluster | default dict) "issuer-name" "solver" "wildcard-secret-name" "cluster-domain") }}
+{{- $app := pick .Values "host" "external" "address" "storageClass" "linuxMachines" }}
+{{- $parts := dict "uncontained" (merge $app $site) }}
+{{- if .Values.lab }}
+{{- $_ := set $parts "uncontained-lab" (merge (dict "host" .Values.labHost) $site) }}
+{{- end }}
+{{- if .Values.handbook }}
+{{- $handbook := merge (dict "host" .Values.handbookHost) $site }}
+{{- if and .Values.lab .Values.labHost }}
+{{- $_ := set $handbook "labURL" (printf "%s://%s/lab/" (ternary "https" "http" .Values.tls) .Values.labHost) }}
+{{- end }}
+{{- $_ := set $parts "uncontained-handbook" $handbook }}
+{{- end }}
+{{- range $component, $values := $parts }}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  # <release>-app, <release>-lab and <release>-handbook.
+  name: {{ $.Release.Name }}{{ if eq $component "uncontained" }}-app{{ else }}{{ trimPrefix "uncontained" $component }}{{ end }}
+  labels:
+    app.kubernetes.io/name: {{ $.Chart.Name }}
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/version: {{ $.Chart.Version | replace "+" "_" | quote }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    sharding.fluxcd.io/key: tenants
+spec:
+  interval: 5m
+  timeout: 15m
+  chartRef:
+    kind: ExternalArtifact
+    name: {{ $.Values.artifactPrefix }}-{{ $component }}
+    namespace: {{ $.Values.artifactNamespace }}
+  install:
+    remediation:
+      retries: -1
+  upgrade:
+    remediation:
+      retries: -1
+  values:
+    {{- toYaml $values | nindent 4 }}
+{{- end }}
