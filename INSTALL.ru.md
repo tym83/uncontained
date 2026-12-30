@@ -69,7 +69,7 @@ sudo install -m 0755 cozypkg /usr/local/bin/
 Администратор делает это один раз:
 
 ```sh
-cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0 \
+cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.1 \
   --certificate-identity https://github.com/tym83/uncontained/.github/workflows/publish.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -190,7 +190,7 @@ cozypkg untap uncontained.apps
 соответствуют стандарту безопасности подов `restricted`.
 
 ```sh
-helm install uncontained oci://ghcr.io/tym83/uncontained/charts/uncontained --version 0.3.0 \
+helm install uncontained oci://ghcr.io/tym83/uncontained/charts/uncontained --version 0.3.1 \
   --namespace uncontained --create-namespace --wait
 ```
 
@@ -221,7 +221,7 @@ linux-1   linux   amd64   True    4        20s
   телефонов и вкладок браузера. Команда написана для ingress-nginx и cert-manager:
 
   ```sh
-  helm upgrade uncontained oci://ghcr.io/tym83/uncontained/charts/uncontained --version 0.3.0 \
+  helm upgrade uncontained oci://ghcr.io/tym83/uncontained/charts/uncontained --version 0.3.1 \
     --namespace uncontained --reuse-values \
     --set host=uncontained.example.org,ingressClassName=nginx,_cluster.issuer-name=letsencrypt-prod
   ```
@@ -236,8 +236,8 @@ linux-1   linux   amd64   True    4        20s
 Упражнения и справочник — тоже чарты:
 
 ```sh
-helm install uncontained-lab oci://ghcr.io/tym83/uncontained/charts/uncontained-lab --version 0.3.0 --namespace uncontained --wait
-helm install uncontained-handbook oci://ghcr.io/tym83/uncontained/charts/uncontained-handbook --version 0.3.0 --namespace uncontained --wait
+helm install uncontained-lab oci://ghcr.io/tym83/uncontained/charts/uncontained-lab --version 0.3.1 --namespace uncontained --wait
+helm install uncontained-handbook oci://ghcr.io/tym83/uncontained/charts/uncontained-handbook --version 0.3.1 --namespace uncontained --wait
 kubectl -n uncontained port-forward service/uncontained-lab 8080:80
 ```
 
@@ -269,7 +269,7 @@ Control plane — это одна программа с etcd внутри. Ни 
 проверены в Linux:
 
 ```sh
-version=v0.3.0
+version=v0.3.1
 base=https://github.com/tym83/uncontained/releases/download/$version
 for program in uncontained-apiserver uncontained-agent kubectl-uncontained; do
   curl -fsSLO "$base/$program-linux-amd64"
@@ -304,7 +304,7 @@ kubectl get machines
 
 ```sh
 docker run -d --name uncontained -p 6443:6443 -v uncontained-data:/data \
-  ghcr.io/tym83/uncontained-apiserver:v0.3.0 --tls-san 192.0.2.10
+  ghcr.io/tym83/uncontained-apiserver:v0.3.1 --tls-san 192.0.2.10
 docker cp uncontained:/data/pki/admin.kubeconfig .
 ```
 
@@ -364,7 +364,7 @@ uncontained-agent -join-file laptop.join
 $ kubectl get machines
 NAME     OS      ARCH    READY   RTT-MS   AGE
 laptop   linux   amd64   True    3        9s
-$ kubectl apply -f https://raw.githubusercontent.com/tym83/uncontained/v0.3.0/examples/hello.yaml
+$ kubectl apply -f https://raw.githubusercontent.com/tym83/uncontained/v0.3.1/examples/hello.yaml
 program.uncontained.dev/hello created
 $ kubectl uncontained output hello-laptop
 Linux laptop 6.8.0-155-generic #155-Ubuntu SMP PREEMPT_DYNAMIC Wed Dec  2 12:32:28 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux

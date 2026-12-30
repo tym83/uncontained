@@ -24,7 +24,7 @@ jobs:
       - run: cd handbook && test -z "$(gofmt -l .)" && go vet ./... && go test ./...
       - run: tools/install-cozypkg.sh "$RUNNER_TEMP/bin"
       - run: pip install --quiet pyyaml==6.0.3
-      - run: PATH="$RUNNER_TEMP/bin:$PATH" python3 marketplace/tools/check.py
+      - run: PATH="$RUNNER_TEMP/bin:$PATH" make -C marketplace check
 
   # The images that the tests need; a release builds them for arm64 too.
   install:

@@ -32,8 +32,8 @@ spec:
   timeout: 15m
   chartRef:
     kind: ExternalArtifact
-    name: {{ $.Values.artifactPrefix }}-{{ $component }}
-    namespace: {{ $.Values.artifactNamespace }}
+    name: {{ printf "%s-%s" $.Values.artifactPrefix $component | quote }}
+    namespace: {{ $.Values.artifactNamespace | quote }}
   install:
     remediation:
       retries: -1
