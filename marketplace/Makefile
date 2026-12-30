@@ -20,6 +20,7 @@ stage:
 
 check:
 	python3 tools/check.py
+	python3 tools/check-injection.py --values '{"cluster":"c"}' --skip uncontained-handbook repos/*/packages/apps/*/
 
 validate:
 	$(COZYPKG) validate $(STAGE)

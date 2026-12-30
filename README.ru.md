@@ -90,7 +90,7 @@ uncontained — это и каталог из четырёх приложени�
 платформы для построения облаков. Администратор подключает его один раз:
 
 ```sh
-cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0
+cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.1
 cozypkg add uncontained.apps
 ```
 

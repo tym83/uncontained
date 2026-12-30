@@ -90,7 +90,7 @@ uncontained is a catalog of four applications for
 connects it once:
 
 ```sh
-cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.0
+cozypkg tap oci://ghcr.io/tym83/uncontained/catalog:v0.3.1
 cozypkg add uncontained.apps
 ```
 
