@@ -11,6 +11,10 @@ export default defineConfig({
   timeout: 180_000,
   expect: { timeout: 60_000 },
   reporter: 'list',
+  // On a pull request Playwright fetches the base commit with --depth=1 for its
+  // report. That cuts the history off, and the steps after the tests find no
+  // release tag in it.
+  captureGitInfo: { commit: false, diff: false },
   use: {
     baseURL: url,
     ignoreHTTPSErrors: true, // a control plane without a host has a certificate of its own CA

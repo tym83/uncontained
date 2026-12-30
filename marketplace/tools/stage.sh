@@ -17,13 +17,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 
 if [ "$version" = dev ]; then
   chart_version=0.0.0-dev
-  # Not git describe: on a pull request it finds no tag with the git 2.56.1 of
-  # the runners, although the tags are there.
-  control_plane=${CONTROL_PLANE:-$(git -C "$root" tag --merged HEAD --sort=v:refname --list 'v*' | tail -n 1)}
-  if [ -z "$control_plane" ]; then
-    echo "stage.sh: no release tag in the history; fetch the tags, or set CONTROL_PLANE" >&2
-    exit 1
-  fi
+  control_plane=${CONTROL_PLANE:-$(git -C "$root" describe --tags --abbrev=0 --match 'v*')}
 elif [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   chart_version=${version#v}
   control_plane=$version
